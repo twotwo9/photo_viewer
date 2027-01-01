@@ -1,0 +1,19 @@
+pip_install.txt 파일 목록에 있는 모듈을 순서대로 알아서 설치 
+python -m pip install -r git_pip_install.txt
+
+-------------------------------------------------------------------------------
+
+1. 로컬(master) 내용을 기준으로 원격(gitgub)을 덮어쓰기 (로컬이 정본일 때)-> 파일 올리기
+원격 저장소에 불필요한 초기 파일(예: 자동 생성된 README.md)만 있고 로컬 히스토리를 그대로 올리려면 강제 푸시합니다.
+git push --tags --force origin master
+
+
+2. 원격(gitgub)의 내용을 로컬(master)로 덮어 쓰기 (깃허브가 정본일 때) -> 파일 내려받기
+git reset --hard origin/master
+
+-------------------------------------------------------------------------------
+
+Git에서 커밋 기록에 남을 이름과 이메일을 등록
+
+git config --global user.name "super_knode"
+git config --global user.email "pl1201@naver.com"

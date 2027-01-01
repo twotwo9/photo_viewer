@@ -1,0 +1,402 @@
+import os
+import queue
+import threading
+import tkinter as tk
+from tkinter import ttk
+
+from PIL import Image, ImageOps
+
+from theme import SEL_BUTTON_TEXT, THEMES
+from settings_store import save_checked
+from media_raw import is_raw, load_raw_thumb, load_raw_image
+from media_video import is_video, load_video_thumb
+
+
+class ThumbsMixin:
+    # ---------- 썸네일 ----------
+    def reload_thumbs(self):
+        self.gen += 1
+        self.thumb_photos = {}
+        self.thumb_src = {}
+        self.layout()
+        if not self.files:
+            return
+        threading.Thread(
+            target=self.thumb_worker,
+            args=(self.gen, list(self.files), self.settings["thumb_size"]),
+            daemon=True,
+        ).start()
+
+    def thumb_worker(self, gen, files, size):
+        for i, p in enumerate(files):
+            if gen != self.gen:
+                return
+            try:
+                if is_raw(p):
+                    im = load_raw_thumb(p, size)
+                elif is_video(p):
+                    im = load_video_thumb(p, size)
+                else:
+                    im = Image.open(p)
+                    im.draft("RGB", (size * 2, size * 2))
+                    im = ImageOps.exif_transpose(im)
+                    if im.mode != "RGB":
+                        im = im.convert("RGB")
+                    im.thumbnail((size, size))
+            except Exception:
+                im = None
+            self.q.put((gen, i, im))
+
+    def poll_thumbs(self):
+        try:
+            for _ in range(20):
+                gen, i, im = self.q.get_nowait()
+                if gen != self.gen or im is None:
+                    continue
+                self.thumb_src[i] = im
+                photo = self.thumb_photo(i)
+                self.thumb_photos[i] = photo
+                item = self.items.get(i)
+                if item:
+                    self.canvas.itemconfig(item[1], image=photo)
+        except queue.Empty:
+            pass
+        try:
+            while True:
+                self.handle_fileop_event(self.fileop_q.get_nowait())
+        except queue.Empty:
+            pass
+        try:
+            while True:
+                token, path, img, err = self.raw_q.get_nowait()
+                if token != self.load_token:
+                    continue
+                if err is not None:
+                    self.img = None
+                    self.clear_preview()
+                    self.status.config(text=f"RAW 열기 실패: {err}")
+                else:
+                    self.finish_load(path, img)
+        except queue.Empty:
+            pass
+        self.root.after(30, self.poll_thumbs)
+
+    def metrics(self):
+        size = self.settings["thumb_size"]
+        self.cell_w = size + 16
+        self.cell_h = size + 38
+        width = max(self.canvas.winfo_width(), self.cell_w)
+        self.cols = max(1, width // self.cell_w)
+
+    def layout(self):
+        t = THEMES[self.settings["theme"]]
+        self.metrics()
+        c = self.canvas
+        c.delete("all")
+        self.items = {}
+        size = self.settings["thumb_size"]
+        max_chars = max(8, size // 7)
+        for i, path in enumerate(self.files):
+            x = (i % self.cols) * self.cell_w
+            y = (i // self.cols) * self.cell_h
+            selected = i == self.sel
+            rect = c.create_rectangle(
+                x + 3, y + 3, x + self.cell_w - 3, y + self.cell_h - 3,
+                fill=t["select_bg"] if selected else t["field"],
+                outline=t["accent"] if path in self.checked else t["cell_line"],
+                width=2 if path in self.checked else 1,
+            )
+            img_id = c.create_image(
+                x + self.cell_w // 2, y + 8 + size // 2, anchor="center",
+                image=self.thumb_photos.get(i, ""),
+            )
+            name = os.path.basename(path)
+            if len(name) > max_chars:
+                name = name[: max_chars - 1] + "\u2026"
+            c.create_text(
+                x + self.cell_w // 2, y + size + 24, text=name,
+                fill=t["select_fg"] if selected else t["fg"],
+                font=("TkDefaultFont", 8),
+            )
+            chk = c.create_image(
+                x + 7, y + 7, anchor="nw",
+                image=self.check_imgs[1 if path in self.checked else 0],
+            ) if self.check_imgs else None
+            self.items[i] = (rect, img_id, chk)
+        rows = (len(self.files) + self.cols - 1) // self.cols
+        c.configure(scrollregion=(0, 0, self.cols * self.cell_w, rows * self.cell_h))
+
+    def on_canvas_resize(self, _):
+        if self.relayout_job:
+            self.root.after_cancel(self.relayout_job)
+        self.relayout_job = self.root.after(120, self.relayout_if_needed)
+
+    def relayout_if_needed(self):
+        old = self.cols
+        self.metrics()
+        if self.cols != old:
+            self.layout()
+            if self.sel >= 0:
+                self.ensure_visible(self.sel)
+
+    def on_canvas_click(self, e):
+        self.canvas.focus_set()
+        x = self.canvas.canvasx(e.x)
+        y = self.canvas.canvasy(e.y)
+        col, row = int(x // self.cell_w), int(y // self.cell_h)
+        if col >= self.cols:
+            return
+        i = row * self.cols + col
+        if not (0 <= i < len(self.files)):
+            return
+        lx, ly = x - col * self.cell_w, y - row * self.cell_h
+        if e.state & 0x1:
+            a = self.anchor
+            if a is None or not (0 <= a < len(self.files)):
+                a = max(self.sel, 0)
+            lo, hi = sorted((a, i))
+            for k in range(lo, hi + 1):
+                self.checked.add(self.files[k])
+                self.set_check_visual(k)
+            self.anchor = a
+            self.update_check_label()
+            self.select(i, focus=False, play=False)
+            return
+        if (lx < 32 and ly < 32) or (e.state & 0x4):
+            self.anchor = i
+            self.toggle_check(i)
+            return
+        self.anchor = i
+        self.select(i, focus=False)
+
+    def move(self, step):
+        if not self.files:
+            return
+        i = self.sel + step if self.sel >= 0 else 0
+        self.select(max(0, min(len(self.files) - 1, i)))
+
+    def select(self, i, focus=True, play=True):
+        if not self.files or not (0 <= i < len(self.files)):
+            return
+        t = THEMES[self.settings["theme"]]
+        old = self.sel
+        self.sel = i
+        c = self.canvas
+        for idx in (old, i):
+            item = self.items.get(idx)
+            if item:
+                c.itemconfig(item[0], fill=t["select_bg"] if idx == i else t["field"])
+        self.update_text_colors(old, i, t)
+        self.ensure_visible(i)
+        path = self.files[i]
+        if is_video(path) and not play:
+            self.load_token += 1
+            self.show_image_ui()
+            self.img = None
+            self.base_img = None
+            self.clear_preview()
+            self.cur = path
+            self.show_meta(path)
+            self.status.config(
+                text=f"동영상  {os.path.basename(path)}  |  클릭하면 재생됩니다")
+        elif is_video(path) and self.video_mode and self.cur == path:
+            pass
+        else:
+            self.load_image(path)
+        self.schedule_ui_save()
+
+    def update_text_colors(self, old, new, t):
+        texts = [it for it in self.canvas.find_all()
+                 if self.canvas.type(it) == "text"]
+        for idx, tid in enumerate(texts):
+            if idx == new:
+                self.canvas.itemconfig(tid, fill=t["select_fg"])
+            elif idx == old:
+                self.canvas.itemconfig(tid, fill=t["fg"])
+
+    def ensure_visible(self, i):
+        rows = (len(self.files) + self.cols - 1) // self.cols
+        total = rows * self.cell_h
+        if total <= 0:
+            return
+        top = (i // self.cols) * self.cell_h
+        bottom = top + self.cell_h
+        view_top = self.canvas.canvasy(0)
+        view_h = self.canvas.winfo_height()
+        if top < view_top:
+            self.canvas.yview_moveto(top / total)
+        elif bottom > view_top + view_h:
+            self.canvas.yview_moveto(max(0, (bottom - view_h)) / total)
+
+    def bind_wheel(self, _):
+        self.canvas.bind_all("<MouseWheel>", self.on_wheel)
+        self.canvas.bind_all("<Button-4>", self.on_wheel)
+        self.canvas.bind_all("<Button-5>", self.on_wheel)
+
+    def unbind_wheel(self, _):
+        self.canvas.unbind_all("<MouseWheel>")
+        self.canvas.unbind_all("<Button-4>")
+        self.canvas.unbind_all("<Button-5>")
+
+    def on_wheel(self, e):
+        if e.num == 4:
+            d = -1
+        elif e.num == 5:
+            d = 1
+        else:
+            d = -1 if e.delta > 0 else 1
+        self.canvas.yview_scroll(d * 3, "units")
+
+    # ---------- 미리보기 ----------
+    def clear_preview(self):
+        self.photo = None
+        self.cache = None
+        self.preview.itemconfig(self.prev_item, image="")
+
+    def load_image(self, path):
+        self.load_token += 1
+        token = self.load_token
+        if self.raw_job:
+            self.root.after_cancel(self.raw_job)
+            self.raw_job = None
+        if is_video(path):
+            self.play_video(path)
+            return
+        self.show_image_ui()
+        if is_raw(path):
+            self.status.config(text=f"RAW 불러오는 중...  {os.path.basename(path)}")
+            self.raw_job = self.root.after(120, lambda: self.start_raw(token, path))
+            return
+        try:
+            self.finish_load(path, Image.open(path))
+        except Exception as e:
+            self.img = None
+            self.clear_preview()
+            self.show_meta(None)
+            self.status.config(text=f"열기 실패: {e}")
+
+    def start_raw(self, token, path):
+        self.raw_job = None
+        if token != self.load_token:
+            return
+        develop = self.settings["raw_develop"]
+
+        def work():
+            try:
+                self.raw_q.put((token, path, load_raw_image(path, develop), None))
+            except Exception as e:
+                self.raw_q.put((token, path, None, e))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def finish_load(self, path, img):
+        img = ImageOps.exif_transpose(img)
+        base = img.convert("RGB") if img.mode not in ("RGB", "RGBA") else img
+        self.base_img = base
+        self.img = self.rotated(base, self.rotations.get(path, 0))
+        self.cur = path
+        self.zoom, self.ox, self.oy = 1.0, 0.0, 0.0
+        self.render()
+        self.show_meta(path)
+
+    # ---------- 체크 / 이동 ----------
+    def build_sel_buttons(self):
+        for w in self.sel_btn_frame.winfo_children():
+            w.destroy()
+        cmds = {
+            "check_all": self.check_all,
+            "uncheck": self.uncheck_all,
+            "move": lambda: self.begin_fileop("move"),
+            "copy": lambda: self.begin_fileop("copy"),
+            "delete": lambda: self.begin_fileop("delete"),
+            "rot_left": lambda: self.rotate_view(-90),
+            "rot_right": lambda: self.rotate_view(90),
+            "rotsave": self.begin_rotsave,
+            "fullscreen": self.toggle_fullscreen,
+        }
+        for bid in self.settings["sel_btn_order"]:
+            if bid in self.settings["sel_btn_hidden"]:
+                continue
+            if bid in ("rot_left", "rot_right"):
+                ttk.Button(self.sel_btn_frame, text=SEL_BUTTON_TEXT[bid], width=3,
+                           takefocus=False, command=cmds[bid]).pack(side="left", padx=1, pady=2)
+            else:
+                ttk.Button(self.sel_btn_frame, text=SEL_BUTTON_TEXT[bid], takefocus=False,
+                           style="Small.TButton", command=cmds[bid]).pack(side="left", padx=1, pady=2)
+
+    def update_check_label(self):
+        self.check_label.config(text=f"체크 {len(self.checked)}장")
+        if self.checked_job:
+            self.root.after_cancel(self.checked_job)
+        self.checked_job = self.root.after(500, self.save_checked_now)
+
+    def save_checked_now(self):
+        self.checked_job = None
+        save_checked(self.checked)
+
+    def set_check_visual(self, i):
+        item = self.items.get(i)
+        if not item or i >= len(self.files):
+            return
+        t = THEMES[self.settings["theme"]]
+        on = self.files[i] in self.checked
+        self.canvas.itemconfig(item[0], outline=t["accent"] if on else t["cell_line"],
+                              width=2 if on else 1)
+        if len(item) > 2 and item[2] is not None:
+            self.canvas.itemconfig(item[2], image=self.check_imgs[1 if on else 0])
+
+    def toggle_check(self, i):
+        if not (0 <= i < len(self.files)):
+            return
+        path = self.files[i]
+        if path in self.checked:
+            self.checked.discard(path)
+        else:
+            self.checked.add(path)
+        self.set_check_visual(i)
+        self.update_check_label()
+
+    def check_all(self):
+        self.checked.update(self.files)
+        for i in range(len(self.files)):
+            self.set_check_visual(i)
+        self.update_check_label()
+
+    def uncheck_all(self):
+        self.checked.clear()
+        for i in range(len(self.files)):
+            self.set_check_visual(i)
+        self.update_check_label()
+
+    def index_at(self, e):
+        x = self.canvas.canvasx(e.x)
+        y = self.canvas.canvasy(e.y)
+        if self.cell_w <= 0 or self.cell_h <= 0:
+            return None
+        col, row = int(x // self.cell_w), int(y // self.cell_h)
+        if col >= self.cols or col < 0 or row < 0:
+            return None
+        i = row * self.cols + col
+        return i if 0 <= i < len(self.files) else None
+
+    def on_canvas_rclick(self, e):
+        self.canvas.focus_set()
+        i = self.index_at(e)
+        t = THEMES[self.settings["theme"]]
+        n = len(self.checked)
+        m = tk.Menu(self.root, tearoff=0, bd=0, bg=t["field"], fg=t["fg"],
+                    activebackground=t["select_bg"], activeforeground=t["select_fg"])
+        if i is not None:
+            label = "이 사진 체크 해제" if self.files[i] in self.checked else "이 사진 체크"
+            m.add_command(label=label, command=lambda: self.toggle_check(i))
+            m.add_separator()
+        m.add_command(label="전체 선택", command=self.check_all)
+        m.add_command(label="선택 해제", command=self.uncheck_all)
+        m.add_separator()
+        m.add_command(label=f"이동  ({n}장)", command=lambda: self.begin_fileop("move"))
+        m.add_command(label=f"복사  ({n}장)", command=lambda: self.begin_fileop("copy"))
+        m.add_command(label=f"삭제  ({n}장)", command=lambda: self.begin_fileop("delete"))
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()

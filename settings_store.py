@@ -1,0 +1,116 @@
+import os
+import re
+import json
+
+from theme import (
+    THEMES, THUMB_MIN, THUMB_MAX, THUMB_DEFAULT,
+    SEL_BUTTON_LABELS, SEL_ORDER, STATUS_ITEMS,
+)
+
+SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".photo_viewer_settings.json")
+CHECKED_FILE = os.path.join(os.path.expanduser("~"), ".photo_viewer_checked.json")
+
+
+def load_checked():
+    out = set()
+    try:
+        with open(CHECKED_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        for p in data:
+            if not isinstance(p, str):
+                continue
+            if os.path.exists(p) or not os.path.isdir(os.path.dirname(p)) \
+                    and not os.path.exists(os.path.dirname(p)):
+                out.add(p)
+    except Exception:
+        pass
+    return out
+
+def save_checked(paths):
+    try:
+        with open(CHECKED_FILE, "w", encoding="utf-8") as f:
+            json.dump(sorted(paths), f, ensure_ascii=False)
+    except Exception:
+        pass
+
+def load_settings():
+    data = {
+        "theme": "light", "thumb_size": THUMB_DEFAULT,
+        "last_folder": "", "last_file": "", "geometry": "", "sash": [],
+        "show_meta": False, "meta_height": 260, "raw_develop": False, "maximized": False, "video_volume": 70, "skip_seconds": 10, "move_dest": "", "move_pairs": False,
+        "sel_btn_order": list(SEL_ORDER), "sel_btn_hidden": [],
+        "title_color": "", "title_text_color": "", "backup_dir": "원본", "double_zoom": 50, "status_hidden": [],
+        "meta_family": "", "meta_size": 9, "meta_bold": False,
+        "meta_color": "", "meta_key_color": "",
+    }
+    try:
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        if saved.get("theme") in THEMES:
+            data["theme"] = saved["theme"]
+        size = int(saved.get("thumb_size", THUMB_DEFAULT))
+        data["thumb_size"] = max(THUMB_MIN, min(THUMB_MAX, size))
+        for key in ("last_folder", "last_file", "geometry"):
+            if isinstance(saved.get(key), str):
+                data[key] = saved[key]
+        if isinstance(saved.get("show_meta"), bool):
+            data["show_meta"] = saved["show_meta"]
+        try:
+            data["video_volume"] = max(0, min(100, int(saved.get("video_volume", 70))))
+        except Exception:
+            pass
+        try:
+            data["skip_seconds"] = max(1, min(600, int(saved.get("skip_seconds", 10))))
+        except Exception:
+            pass
+        sh = saved.get("status_hidden")
+        if isinstance(sh, list):
+            data["status_hidden"] = [b for b in sh if b in STATUS_ITEMS]
+        try:
+            data["double_zoom"] = max(10, min(1000, int(saved.get("double_zoom", 50))))
+        except Exception:
+            pass
+        order = saved.get("sel_btn_order")
+        if isinstance(order, list):
+            clean = list(dict.fromkeys(b for b in order if b in SEL_BUTTON_LABELS))
+            data["sel_btn_order"] = clean + [b for b in SEL_ORDER if b not in clean]
+        hidden = saved.get("sel_btn_hidden")
+        if isinstance(hidden, list):
+            data["sel_btn_hidden"] = [b for b in hidden if b in SEL_BUTTON_LABELS]
+        bd = saved.get("backup_dir")
+        if isinstance(bd, str) and bd.strip() and not any(c in bd for c in '\\/:*?"<>|'):
+            data["backup_dir"] = bd.strip()
+        if isinstance(saved.get("move_dest"), str):
+            data["move_dest"] = saved["move_dest"]
+        if isinstance(saved.get("move_pairs"), bool):
+            data["move_pairs"] = saved["move_pairs"]
+        if isinstance(saved.get("maximized"), bool):
+            data["maximized"] = saved["maximized"]
+        if isinstance(saved.get("raw_develop"), bool):
+            data["raw_develop"] = saved["raw_develop"]
+        if isinstance(saved.get("meta_family"), str):
+            data["meta_family"] = saved["meta_family"]
+        if isinstance(saved.get("meta_bold"), bool):
+            data["meta_bold"] = saved["meta_bold"]
+        try:
+            data["meta_size"] = max(6, min(28, int(saved.get("meta_size", 9))))
+            data["meta_height"] = max(80, min(2000, int(saved.get("meta_height", 260))))
+        except Exception:
+            pass
+        for key in ("meta_color", "meta_key_color", "title_color", "title_text_color"):
+            v = saved.get(key)
+            if isinstance(v, str) and re.match(r"^#[0-9a-fA-F]{6}$", v):
+                data[key] = v
+        sash = saved.get("sash")
+        if isinstance(sash, list) and len(sash) in (2, 3) and all(isinstance(v, int) for v in sash):
+            data["sash"] = sash
+    except Exception:
+        pass
+    return data
+
+def save_settings(data):
+    try:
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass

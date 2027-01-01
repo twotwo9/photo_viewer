@@ -1,0 +1,4 @@
+pillow
+rawpy
+python-vlc
+opencv-python
