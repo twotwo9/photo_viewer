@@ -6,6 +6,7 @@ import shutil
 import queue
 import threading
 import tkinter as tk
+import tkinter.font as tkfont
 
 from PIL import Image, ImageDraw, ImageTk
 
@@ -91,6 +92,8 @@ class FolderMixin:
         self.tdrag = None
         self.style.configure("Treeview", indent=26, rowheight=24)
         self.tree.bind("<<TreeviewOpen>>", lambda e: self.root.after(20, self.style_tree_levels), add="+")
+        self.tree.bind("<Shift-MouseWheel>",
+                       lambda e: (self.tree.xview_scroll(-3 if e.delta > 0 else 3, "units"), "break")[1])
         self.style_tree_levels()
         self.tree.bind("<Button-3>", self.on_tree_rclick)
         if sys.platform == "darwin":
@@ -117,16 +120,29 @@ class FolderMixin:
         if icons is None:
             icons = self.lvl_icons = [ImageTk.PhotoImage(make_folder_icon(c)) for c in LEVEL_COLORS]
             self.lvl_names = [str(p) for p in icons]
-        stack = [(n, 0) for n in self.tree.get_children("")]
+        try:
+            font = tkfont.nametofont(self.style.lookup("Treeview", "font") or "TkDefaultFont")
+        except tk.TclError:
+            font = tkfont.nametofont("TkDefaultFont")
+        need = 0
+        stack = [(n, 0, True) for n in self.tree.get_children("")]
         while stack:
-            n, dp = stack.pop()
-            if self.tree.item(n, "text") == DUMMY:
+            n, dp, vis = stack.pop()
+            txt = self.tree.item(n, "text")
+            if txt == DUMMY:
                 continue
             k = dp % len(icons)
             cur = self.tree.item(n, "image")
             if cur not in (self.lvl_names[k], (self.lvl_names[k],)):
                 self.tree.item(n, image=icons[k])
-            stack.extend((c, dp + 1) for c in self.tree.get_children(n))
+            if vis:
+                need = max(need, (dp + 1) * 26 + 26 + font.measure(txt) + 24)
+            is_open = bool(self.tree.item(n, "open"))
+            stack.extend((c, dp + 1, vis and is_open) for c in self.tree.get_children(n))
+        width = max(need, self.tree.winfo_width() - 4, 100)
+        if width != self.__dict__.get("tree_col_width"):
+            self.tree_col_width = width
+            self.tree.column("#0", width=width, minwidth=width, stretch=False)
 
     # ----- 오른쪽 클릭 메뉴 -----
     def on_tree_rclick(self, e):
