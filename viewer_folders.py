@@ -90,6 +90,7 @@ class FolderMixin:
         self.drag_ghost = None
         self.drag_hot = None
         self.tdrag = None
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self.root.after(40, self.scroll_to_selected), add="+")
         self.init_search()
         self.style.configure("Treeview", indent=26, rowheight=24)
         self.tree.bind("<<TreeviewOpen>>", lambda e: self.root.after(20, self.style_tree_levels), add="+")
@@ -115,6 +116,38 @@ class FolderMixin:
             return
         if self.cur:
             self.begin_fileop("delete", only_current=True)
+
+    def scroll_to_selected(self):
+        sel = self.tree.selection()
+        if not sel or not self.tree.exists(sel[0]):
+            return
+        self.style_tree_levels()
+        node = sel[0]
+        dp = 0
+        p = self.tree.parent(node)
+        while p:
+            dp += 1
+            p = self.tree.parent(p)
+        try:
+            font = tkfont.nametofont(self.style.lookup("Treeview", "font") or "TkDefaultFont")
+        except tk.TclError:
+            font = tkfont.nametofont("TkDefaultFont")
+        left = dp * 26
+        right = (dp + 1) * 26 + 26 + font.measure(self.tree.item(node, "text")) + 24
+        total = self.__dict__.get("tree_col_width") or 0
+        vw = self.tree.winfo_width()
+        if total <= vw or vw < 50:
+            self.tree.xview_moveto(0)
+            return
+        first, last = self.tree.xview()
+        vl, vr = first * total, last * total
+        if right > vr:
+            target = min(right - vw, left - 10)
+        elif left < vl:
+            target = left - 10
+        else:
+            return
+        self.tree.xview_moveto(max(0, target) / total)
 
     def style_tree_levels(self):
         icons = self.__dict__.get("lvl_icons")

@@ -9,6 +9,7 @@ from theme import (
 from settings_store import save_settings
 from media_raw import HAS_RAWPY, is_raw
 from viewer_video import HAS_VLC
+from dialogs import centered_geometry
 
 
 class SettingsMixin:
@@ -20,7 +21,7 @@ class SettingsMixin:
         win = tk.Toplevel(self.root)
         self.settings_win = win
         win.title("설정")
-        win.geometry("440x590")
+        win.geometry(centered_geometry(440, 590))
         win.resizable(False, False)
         win.transient(self.root)
         win.configure(bg=THEMES[self.settings["theme"]]["bg"])

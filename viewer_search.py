@@ -5,7 +5,8 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
-from media_raw import HAS_RAWPY
+from media_raw import HAS_RAWPY, is_raw
+from media_video import is_video
 from viewer_video import HAS_VLC
 from search_index import (
     search_exts, search_roots, scan_roots, save_index, load_index,
@@ -38,6 +39,8 @@ class SearchMixin:
         self.search_entry.pack(side="left", fill="x", expand=True)
         ttk.Button(row, text="\u2715", width=2, takefocus=False,
                    command=self.clear_search).pack(side="left", padx=(4, 0))
+        self.folder_count = ttk.Label(self.pane_left, text="", anchor="w")
+        self.folder_count.pack(side="top", fill="x", padx=6, pady=(2, 0), before=self.left_pw)
         self.search_info = ttk.Label(self.pane_left, text="", anchor="w")
         self.search_info.pack(side="top", fill="x", padx=6, before=self.left_pw)
 
@@ -51,6 +54,24 @@ class SearchMixin:
         self.canvas.bind("<Double-Button-1>", self.on_search_double, add="+")
         self.root.after(2500, self.search_reindex)
         self.root.after(100, self.search_poll)
+
+    def update_count_label(self):
+        if self.search_mode:
+            self.folder_count.config(text="")
+            return
+        n = len(self.files)
+        if not self.cur_folder:
+            self.folder_count.config(text="")
+            return
+        vid = sum(1 for f in self.files if is_video(f))
+        raw = sum(1 for f in self.files if is_raw(f))
+        pho = n - vid - raw
+        parts = [f"사진 {pho:,}"]
+        if raw:
+            parts.append(f"RAW {raw:,}")
+        if vid:
+            parts.append(f"동영상 {vid:,}")
+        self.folder_count.config(text=f"이 폴더 파일 {n:,}개  ({' · '.join(parts)})")
 
     def focus_search(self, e=None):
         self.search_entry.focus_set()

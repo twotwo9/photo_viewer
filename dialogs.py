@@ -36,6 +36,22 @@ def _center(win, master):
     win.geometry(f"+{x}+{y}")
 
 
+def centered_geometry(w, h):
+    """메인 창 한가운데에 w x h 창을 놓는 geometry 문자열"""
+    root = _owner.root
+    try:
+        root.update_idletasks()
+        mx, my, mw, mh = root.winfo_rootx(), root.winfo_rooty(), root.winfo_width(), root.winfo_height()
+        if mw < 50 or mh < 50:
+            raise tk.TclError
+        x, y = mx + (mw - w) // 2, my + (mh - h) // 2
+    except tk.TclError:
+        x, y = (root.winfo_screenwidth() - w) // 2, (root.winfo_screenheight() - h) // 2
+    x = max(0, min(x, root.winfo_screenwidth() - w))
+    y = max(0, min(y, root.winfo_screenheight() - h))
+    return f"{w}x{h}+{x}+{y}"
+
+
 def _make(title, parent):
     o = _owner
     t = THEMES[o.settings["theme"]]
@@ -53,7 +69,7 @@ def _make(title, parent):
 
 
 def _show(win, o, master, focus_widget=None):
-    _center(win, master)
+    _center(win, o.root)
     o.apply_title_colors()
     win.deiconify()
     win.after(60, o.apply_title_colors)

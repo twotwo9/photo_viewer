@@ -32,7 +32,7 @@ EXT_ALL = EXT + (RAW_EXT if HAS_RAWPY else ()) + (VIDEO_EXT if HAS_VLC else ())
 class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin, PreviewMixin, ThumbsMixin, FolderMixin, SearchMixin):
     def __init__(self, root):
         self.root = root
-        root.title("사진 뷰어")
+        root.title("knode viewer")
 
         self.settings = load_settings()
         self.restore_geometry()

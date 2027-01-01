@@ -45,6 +45,8 @@ class ThumbsMixin:
                 cache.pop(p, None)
                 todo.append((i, p))
         self.layout()
+        if hasattr(self, "update_count_label"):
+            self.update_count_label()
         if not self.__dict__.get("thumb_pruned"):
             self.thumb_pruned = True
             threading.Thread(target=self.thumb_disk_prune, daemon=True).start()

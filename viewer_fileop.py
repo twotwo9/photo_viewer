@@ -4,7 +4,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog
 
 from theme import THEMES
-from dialogs import messagebox
+from dialogs import messagebox, centered_geometry
 from settings_store import save_settings
 from media_raw import is_raw
 from media_video import is_video
@@ -108,7 +108,7 @@ class FileOpMixin:
         self.fileop_win = win
         win.title({"move": "이동 중", "copy": "복사 중", "delete": "삭제 중",
                    "rotsave": "회전 저장 중"}[op])
-        win.geometry("430x150")
+        win.geometry(centered_geometry(430, 150))
         win.resizable(False, False)
         win.transient(self.root)
         win.configure(bg=t["bg"])
