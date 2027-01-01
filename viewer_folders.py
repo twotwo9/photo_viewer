@@ -7,12 +7,33 @@ import queue
 import threading
 import tkinter as tk
 
+from PIL import Image, ImageDraw, ImageTk
+
 from theme import THEMES, DUMMY
 from dialogs import messagebox, simpledialog
 from fileops import HAS_TRASH, send2trash, pair_files
 
 BAD_CHARS = '<>:"/\\|?*'
 WIN_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
+
+
+LEVEL_COLORS = ["#e6a23c", "#4aa3ff", "#67c23a", "#c678dd", "#f56c6c", "#20b2aa"]
+
+
+def make_folder_icon(color, w=18, h=15):
+    s = 4
+    im = Image.new("RGBA", (w * s, h * s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    dark = tuple(int(int(color[i:i + 2], 16) * 0.72) for i in (1, 3, 5))
+    r = getattr(d, "rounded_rectangle", None)
+    if r:
+        r((1 * s, 1 * s, 8 * s, 6 * s), radius=s, fill=dark)
+        r((1 * s, 3 * s, (w - 1) * s, (h - 1) * s), radius=s, fill=color)
+    else:
+        d.rectangle((1 * s, 1 * s, 8 * s, 6 * s), fill=dark)
+        d.rectangle((1 * s, 3 * s, (w - 1) * s, (h - 1) * s), fill=color)
+    res = getattr(Image, "Resampling", Image).LANCZOS
+    return im.resize((w, h), res)
 
 
 def scan_subdirs(path):
@@ -68,6 +89,9 @@ class FolderMixin:
         self.drag_ghost = None
         self.drag_hot = None
         self.tdrag = None
+        self.style.configure("Treeview", indent=26, rowheight=24)
+        self.tree.bind("<<TreeviewOpen>>", lambda e: self.root.after(20, self.style_tree_levels), add="+")
+        self.style_tree_levels()
         self.tree.bind("<Button-3>", self.on_tree_rclick)
         if sys.platform == "darwin":
             self.tree.bind("<Button-2>", self.on_tree_rclick)
@@ -87,6 +111,22 @@ class FolderMixin:
             return
         if self.cur:
             self.begin_fileop("delete", only_current=True)
+
+    def style_tree_levels(self):
+        icons = self.__dict__.get("lvl_icons")
+        if icons is None:
+            icons = self.lvl_icons = [ImageTk.PhotoImage(make_folder_icon(c)) for c in LEVEL_COLORS]
+            self.lvl_names = [str(p) for p in icons]
+        stack = [(n, 0) for n in self.tree.get_children("")]
+        while stack:
+            n, dp = stack.pop()
+            if self.tree.item(n, "text") == DUMMY:
+                continue
+            k = dp % len(icons)
+            cur = self.tree.item(n, "image")
+            if cur not in (self.lvl_names[k], (self.lvl_names[k],)):
+                self.tree.item(n, image=icons[k])
+            stack.extend((c, dp + 1) for c in self.tree.get_children(n))
 
     # ----- 오른쪽 클릭 메뉴 -----
     def on_tree_rclick(self, e):
@@ -304,6 +344,10 @@ class FolderMixin:
             pass
         except Exception:
             self.fw_busy = False
+        try:
+            self.style_tree_levels()
+        except Exception:
+            pass
         try:
             now = time.time()
             if not self.fw_busy and now - self.fw_last >= 2.0:
