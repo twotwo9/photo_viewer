@@ -108,3 +108,24 @@ def get_metadata(path):
     except Exception:
         pass
     return rows
+
+
+def get_shot_date(path):
+    try:
+        if is_video(path):
+            return ""
+        if is_raw(path):
+            info = _raw_info(path)
+            if info is None:
+                return ""
+            exif, sub = info[2], info[3]
+        else:
+            with Image.open(path) as im:
+                exif = im.getexif()
+                sub, _ = _exif_parts(exif)
+        dt = _clean(sub.get(36867) or exif.get(306) or "")
+        if len(dt) >= 19:
+            dt = dt[:10].replace(":", "-") + dt[10:]
+        return dt
+    except Exception:
+        return ""

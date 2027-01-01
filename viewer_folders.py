@@ -71,7 +71,8 @@ class FolderMixin:
         self.tree.bind("<Button-3>", self.on_tree_rclick)
         if sys.platform == "darwin":
             self.tree.bind("<Button-2>", self.on_tree_rclick)
-        self.tree.bind("<Delete>", lambda e: self.delete_folder(self.tree.focus()))
+        self.tree.bind("<Delete>", lambda e: (self.delete_folder(self.tree.focus()), "break")[1])
+        self.root.bind("<Delete>", self.on_delete_key)
         self.tree.bind("<F5>", lambda e: self.refresh_tree())
         self.tree.bind("<ButtonPress-1>", self.tdrag_press, add="+")
         self.tree.bind("<B1-Motion>", self.tdrag_motion, add="+")
@@ -80,6 +81,12 @@ class FolderMixin:
         self.canvas.bind("<B1-Motion>", self.drag_motion)
         self.canvas.bind("<ButtonRelease-1>", self.drag_release)
         self.root.after(1500, self.fw_tick)
+
+    def on_delete_key(self, e):
+        if self.root.focus_get() is self.tree:
+            return
+        if self.cur:
+            self.begin_fileop("delete", only_current=True)
 
     # ----- 오른쪽 클릭 메뉴 -----
     def on_tree_rclick(self, e):

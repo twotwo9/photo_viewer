@@ -1,4 +1,5 @@
 import os
+import hashlib
 import queue
 import threading
 import tkinter as tk
@@ -7,53 +8,149 @@ from tkinter import ttk
 from PIL import Image, ImageOps
 
 from theme import SEL_BUTTON_TEXT, THEMES
-from settings_store import save_checked
+from settings_store import save_checked, THUMB_CACHE_DIR
 from media_raw import is_raw, load_raw_thumb, load_raw_image
 from media_video import is_video, load_video_thumb
 
 
 class ThumbsMixin:
     # ---------- 썸네일 ----------
+    @staticmethod
+    def thumb_sig(path):
+        try:
+            st = os.stat(path)
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
     def reload_thumbs(self):
         self.gen += 1
         self.thumb_photos = {}
         self.thumb_src = {}
+        size = self.settings["thumb_size"]
+        cache = self.__dict__.setdefault("thumb_cache", {})
+        if self.__dict__.get("thumb_cache_size") != size:
+            cache.clear()
+            self.thumb_cache_size = size
+        keep = set(self.files)
+        for p in [p for p in cache if p not in keep]:
+            del cache[p]
+        todo = []
+        for i, p in enumerate(self.files):
+            hit = cache.get(p)
+            if hit is not None and hit[0] is not None and hit[0] == self.thumb_sig(p):
+                self.thumb_src[i] = hit[1]
+                self.thumb_photos[i] = self.thumb_photo(i)
+            else:
+                cache.pop(p, None)
+                todo.append((i, p))
         self.layout()
-        if not self.files:
+        if not self.__dict__.get("thumb_pruned"):
+            self.thumb_pruned = True
+            threading.Thread(target=self.thumb_disk_prune, daemon=True).start()
+        if not todo:
             return
         threading.Thread(
             target=self.thumb_worker,
-            args=(self.gen, list(self.files), self.settings["thumb_size"]),
+            args=(self.gen, todo, size),
             daemon=True,
         ).start()
 
     def thumb_worker(self, gen, files, size):
-        for i, p in enumerate(files):
+        for i, p in files:
             if gen != self.gen:
                 return
+            sig = self.thumb_sig(p)
+            im = self.thumb_disk_load(p, sig, size)
+            if im is None:
+                try:
+                    if is_raw(p):
+                        im = load_raw_thumb(p, size)
+                    elif is_video(p):
+                        im = load_video_thumb(p, size)
+                    else:
+                        im = Image.open(p)
+                        im.draft("RGB", (size * 2, size * 2))
+                        im = ImageOps.exif_transpose(im)
+                        if im.mode != "RGB":
+                            im = im.convert("RGB")
+                        im.thumbnail((size, size))
+                except Exception:
+                    im = None
+                if im is not None:
+                    self.thumb_disk_save(p, sig, size, im)
+            self.q.put((gen, i, im, sig))
+
+    # ----- 디스크 썸네일 저장소 (프로그램을 다시 켜도 재사용) -----
+    @staticmethod
+    def thumb_disk_path(path, sig, size):
+        key = f"{os.path.normcase(os.path.abspath(path))}|{sig[0]}|{sig[1]}|{size}"
+        return os.path.join(THUMB_CACHE_DIR, hashlib.sha1(key.encode("utf-8")).hexdigest() + ".jpg")
+
+    def thumb_disk_load(self, path, sig, size):
+        if sig is None:
+            return None
+        fp = self.thumb_disk_path(path, sig, size)
+        try:
+            with Image.open(fp) as c:
+                c.load()
+                im = c.copy()
+        except Exception:
+            return None
+        try:
+            os.utime(fp, None)
+        except OSError:
+            pass
+        return im
+
+    def thumb_disk_save(self, path, sig, size, im):
+        if sig is None:
+            return
+        fp = self.thumb_disk_path(path, sig, size)
+        tmp = fp + ".tmp"
+        try:
+            os.makedirs(THUMB_CACHE_DIR, exist_ok=True)
+            out = im if im.mode == "RGB" else im.convert("RGB")
+            out.save(tmp, "JPEG", quality=90)
+            os.replace(tmp, fp)
+        except Exception:
             try:
-                if is_raw(p):
-                    im = load_raw_thumb(p, size)
-                elif is_video(p):
-                    im = load_video_thumb(p, size)
-                else:
-                    im = Image.open(p)
-                    im.draft("RGB", (size * 2, size * 2))
-                    im = ImageOps.exif_transpose(im)
-                    if im.mode != "RGB":
-                        im = im.convert("RGB")
-                    im.thumbnail((size, size))
-            except Exception:
-                im = None
-            self.q.put((gen, i, im))
+                os.remove(tmp)
+            except OSError:
+                pass
+
+    def thumb_disk_prune(self, limit=1000 * 1024 * 1024, keep=700 * 1024 * 1024):
+        try:
+            ents = []
+            with os.scandir(THUMB_CACHE_DIR) as it:
+                for e in it:
+                    if e.is_file():
+                        st = e.stat()
+                        ents.append((st.st_mtime, st.st_size, e.path))
+            total = sum(s for _, s, _ in ents)
+            if total <= limit:
+                return
+            ents.sort()
+            for _, s, p in ents:
+                if total <= keep:
+                    break
+                try:
+                    os.remove(p)
+                    total -= s
+                except OSError:
+                    pass
+        except OSError:
+            pass
 
     def poll_thumbs(self):
         try:
-            for _ in range(20):
-                gen, i, im = self.q.get_nowait()
+            for _ in range(50):
+                gen, i, im, sig = self.q.get_nowait()
                 if gen != self.gen or im is None:
                     continue
                 self.thumb_src[i] = im
+                if 0 <= i < len(self.files):
+                    self.thumb_cache[self.files[i]] = (sig, im)
                 photo = self.thumb_photo(i)
                 self.thumb_photos[i] = photo
                 item = self.items.get(i)
@@ -383,7 +480,7 @@ class ThumbsMixin:
         self.canvas.focus_set()
         i = self.index_at(e)
         t = THEMES[self.settings["theme"]]
-        n = len(self.checked)
+        n = len(self.checked) or (1 if self.cur and os.path.exists(self.cur) else 0)
         m = tk.Menu(self.root, tearoff=0, bd=0, bg=t["field"], fg=t["fg"],
                     activebackground=t["select_bg"], activeforeground=t["select_fg"])
         if i is not None:

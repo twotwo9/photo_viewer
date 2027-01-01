@@ -9,6 +9,7 @@ from theme import (
 
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".photo_viewer_settings.json")
 CHECKED_FILE = os.path.join(os.path.expanduser("~"), ".photo_viewer_checked.json")
+THUMB_CACHE_DIR = os.path.join(os.path.expanduser("~"), ".photo_viewer_thumbs")
 
 
 def load_checked():

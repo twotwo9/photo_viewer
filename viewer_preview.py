@@ -4,6 +4,7 @@ import tkinter as tk
 
 from PIL import Image, ImageTk
 
+from metadata import get_shot_date
 from theme import (
     ZOOM_MIN, PAN_MARGIN, MAX_SCALE, DRAG_ZOOM_SPEED, RESAMPLE,
 )
@@ -110,6 +111,18 @@ class PreviewMixin:
             parts.append(f"{iw}x{ih}")
         if "size" not in hidden:
             parts.append(f"{os.path.getsize(self.cur) / 1024:,.0f} KB")
+        if "date" not in hidden or "time" not in hidden:
+            cache = self.__dict__.setdefault("shot_date_cache", {})
+            if self.cur not in cache:
+                cache[self.cur] = get_shot_date(self.cur)
+            shot_date, _, shot_time = cache[self.cur].partition(" ")
+            shot = []
+            if shot_date and "date" not in hidden:
+                shot.append(f"촬영일 {shot_date}")
+            if shot_time and "time" not in hidden:
+                shot.append(shot_time)
+            if shot:
+                parts.append(" ".join(shot))
         if "zoom" not in hidden:
             parts.append(f"확대 {self.cur_scale * 100:.0f}%")
         if "rot" not in hidden and self.cur in self.rotations:

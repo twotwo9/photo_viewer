@@ -42,14 +42,18 @@ class FileOpMixin:
                          args=(items, sub, cancel, self.fileop_q),
                          daemon=True).start()
 
-    def begin_fileop(self, op):
+    def begin_fileop(self, op, only_current=False):
         if self.fileop_win and self.fileop_win.winfo_exists():
             return
         word = {"move": "이동", "copy": "복사", "delete": "삭제"}[op]
-        paths = sorted(self.checked)
+        paths = [] if only_current else sorted(self.checked)
+        target = "체크한"
+        if not paths and self.cur and os.path.exists(self.cur):
+            paths = [self.cur]
+            target = "현재"
         if not paths:
             messagebox.showinfo(
-                "알림", "먼저 사진을 체크하세요.\n(썸네일 왼쪽 위 네모 클릭, Ctrl+클릭, 또는 C 키)",
+                "알림", "사진을 선택하거나 체크하세요.\n(썸네일 왼쪽 위 네모 클릭, Ctrl+클릭, 또는 C 키)",
                 parent=self.root)
             return
         if op == "delete":
@@ -57,12 +61,12 @@ class FileOpMixin:
                     "휴지통을 쓸 수 없어 영구 삭제됩니다. 되돌릴 수 없습니다!\n"
                     "(휴지통을 쓰려면 pip install send2trash)")
             if messagebox.askyesno(
-                    "삭제", f"체크한 파일 {len(paths)}개를 삭제할까요?\n\n{note}",
+                    "삭제", f"{target} 파일 {len(paths)}개를 삭제할까요?\n\n{note}",
                     icon="warning", parent=self.root):
                 self.start_fileop(op, paths, None)
             return
         dest = filedialog.askdirectory(
-            title=f"체크한 사진을 {word}할 폴더 선택",
+            title=f"{target} 사진을 {word}할 폴더 선택",
             initialdir=self.settings["move_dest"] or os.path.expanduser("~"),
             parent=self.root)
         if not dest:
@@ -147,6 +151,7 @@ class FileOpMixin:
         if op == "rotsave":
             for pth in done:
                 self.rotations.pop(pth, None)
+                self.__dict__.setdefault("thumb_cache", {}).pop(pth, None)
             self.pending_file = self.cur
             if self.cur_folder:
                 self.on_folder_select(None)
@@ -171,4 +176,7 @@ class FileOpMixin:
             msg += f"\n실패: {len(errors)}개"
             for name, err in errors[:5]:
                 msg += f"\n - {name}: {err}"
-        messagebox.showinfo(word, msg, parent=self.root)
+        if errors:
+            messagebox.showinfo(word, msg, parent=self.root)
+        else:
+            self.status.config(text=msg.replace("\n", "  |  "))
