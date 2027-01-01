@@ -90,6 +90,7 @@ class FolderMixin:
         self.drag_ghost = None
         self.drag_hot = None
         self.tdrag = None
+        self.init_search()
         self.style.configure("Treeview", indent=26, rowheight=24)
         self.tree.bind("<<TreeviewOpen>>", lambda e: self.root.after(20, self.style_tree_levels), add="+")
         self.tree.bind("<Shift-MouseWheel>",
@@ -242,6 +243,7 @@ class FolderMixin:
             messagebox.showerror("폴더 삭제", f"삭제하지 못했습니다: {ex}", parent=self.root)
             self.refresh_node(parent)
             return
+        self.search_reindex_soon()
         gone = {p for p in self.checked if self.inside(p, path)}
         if gone:
             self.checked -= gone
@@ -598,6 +600,7 @@ class FolderMixin:
             messagebox.showerror("폴더 이동", f"옮기지 못했습니다: {ex}", parent=self.root)
             self.refresh_node(src_parent)
             return
+        self.search_reindex_soon()
         moved = {p: os.path.join(new, os.path.relpath(p, src))
                  for p in list(self.checked) if self.inside(p, src)}
         if moved:

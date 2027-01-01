@@ -486,6 +486,9 @@ class ThumbsMixin:
         if i is not None:
             label = "이 사진 체크 해제" if self.files[i] in self.checked else "이 사진 체크"
             m.add_command(label=label, command=lambda: self.toggle_check(i))
+            if self.__dict__.get("search_mode"):
+                m.add_command(label="이 사진이 있는 폴더 열기",
+                              command=lambda: self.open_in_folder(self.files[i]))
             m.add_separator()
         m.add_command(label="전체 선택", command=self.check_all)
         m.add_command(label="선택 해제", command=self.uncheck_all)

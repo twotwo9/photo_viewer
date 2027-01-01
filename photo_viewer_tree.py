@@ -23,12 +23,13 @@ from viewer_settings import SettingsMixin
 from viewer_preview import PreviewMixin
 from viewer_thumbs import ThumbsMixin
 from viewer_folders import FolderMixin
+from viewer_search import SearchMixin
 from dialogs import set_owner
 
 EXT_ALL = EXT + (RAW_EXT if HAS_RAWPY else ()) + (VIDEO_EXT if HAS_VLC else ())
 
 
-class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin, PreviewMixin, ThumbsMixin, FolderMixin):
+class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin, PreviewMixin, ThumbsMixin, FolderMixin, SearchMixin):
     def __init__(self, root):
         self.root = root
         root.title("사진 뷰어")

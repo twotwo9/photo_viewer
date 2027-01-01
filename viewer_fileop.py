@@ -148,7 +148,10 @@ class FileOpMixin:
         if op in ("move", "delete"):
             self.checked -= set(done)
         self.update_check_label()
-        if op == "rotsave":
+        self.search_note_change(op, done)
+        if self.__dict__.get("search_mode"):
+            self.search_after_fileop(op, done)
+        elif op == "rotsave":
             for pth in done:
                 self.rotations.pop(pth, None)
                 self.__dict__.setdefault("thumb_cache", {}).pop(pth, None)
