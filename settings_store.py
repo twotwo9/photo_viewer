@@ -41,7 +41,7 @@ def load_settings():
         "last_folder": "", "last_file": "", "geometry": "", "sash": [],
         "show_meta": False, "meta_height": 260, "raw_develop": False, "maximized": False, "video_volume": 70, "skip_seconds": 10, "move_dest": "", "move_pairs": False, "confirm_drag_move": True,
         "sel_btn_order": list(SEL_ORDER), "sel_btn_hidden": [],
-        "title_color": "", "title_text_color": "", "backup_dir": "원본", "double_zoom": 50, "status_hidden": [],
+        "title_color": "", "title_text_color": "", "backup_dir": "원본", "double_zoom": 50, "search_page_size": 1000, "status_hidden": [],
         "meta_family": "", "meta_size": 9, "meta_bold": False,
         "meta_color": "", "meta_key_color": "",
     }
@@ -70,6 +70,10 @@ def load_settings():
             data["status_hidden"] = [b for b in sh if b in STATUS_ITEMS]
         try:
             data["double_zoom"] = max(10, min(1000, int(saved.get("double_zoom", 50))))
+        except Exception:
+            pass
+        try:
+            data["search_page_size"] = max(100, min(2000, int(saved.get("search_page_size", 1000))))
         except Exception:
             pass
         order = saved.get("sel_btn_order")

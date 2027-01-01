@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageTk
 from theme import THEMES, DUMMY
 from dialogs import messagebox, simpledialog
 from fileops import HAS_TRASH, send2trash, pair_files
+from hints import hint
 
 BAD_CHARS = '<>:"/\\|?*'
 WIN_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
@@ -257,7 +258,7 @@ class FolderMixin:
                 messagebox.showinfo(
                     "알림",
                     "휴지통 기능(send2trash)이 없어서 비어 있지 않은 폴더는 삭제할 수 없습니다.\n"
-                    "(pip install send2trash)", parent=self.root)
+                    + hint("trash_folder"), parent=self.root)
                 return
             note = "빈 폴더를 삭제합니다."
         if not messagebox.askyesno("폴더 삭제", f"다음 폴더를 삭제할까요?\n\n{path}\n\n{note}",

@@ -116,7 +116,23 @@ class ThemeMixin:
             return "Windows 11: 제목표시줄 색과 글자색을 바꿀 수 있습니다."
         return "Windows 10: 색 변경은 지원되지 않고, 테마에 맞춰 밝게/어둡게만 적용됩니다."
 
-    def apply_title_colors(self):
+    def show_window_smooth(self, win):
+        win.update_idletasks()
+        try:
+            win.attributes("-alpha", 0.0)
+        except tk.TclError:
+            pass
+        self.apply_title_colors(True, win)
+        win.deiconify()
+        win.update()
+        self.apply_title_colors(True, win)
+        win.lift()
+        try:
+            win.attributes("-alpha", 1.0)
+        except tk.TclError:
+            pass
+
+    def apply_title_colors(self, force=False, only=None):
         if not sys.platform.startswith("win"):
             return
         import ctypes
@@ -144,13 +160,20 @@ class ThemeMixin:
             wins += [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)]
         except tk.TclError:
             pass
+        if only is not None:
+            wins = [only]
         try:
             self.root.update_idletasks()
             dwm = ctypes.windll.dwmapi
             user32 = ctypes.windll.user32
+            applied = self.__dict__.setdefault("_title_applied", {})
             for w in wins:
                 wid = w.winfo_id()
                 hwnd = user32.GetParent(wid) or wid
+                state = (1 if dark else 0, capv, textv)
+                if not force and applied.get(hwnd) == state:
+                    continue
+                applied[hwnd] = state
                 for attr, val, ctype in ((20, 1 if dark else 0, ctypes.c_int),
                                          (35, capv, ctypes.c_uint),
                                          (36, textv, ctypes.c_uint)):

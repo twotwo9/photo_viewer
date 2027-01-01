@@ -33,7 +33,7 @@ class FullscreenMixin:
         self.fs_last_move = time.monotonic()
         self.fs_poll()
         self.root.after(150, self.render)
-        self.root.after(200, self.apply_title_colors)
+        self.root.after(200, lambda: self.apply_title_colors(True))
         self.root.after(280, lambda: self.set_alpha(1.0))
 
     def exit_fullscreen(self):
@@ -67,8 +67,8 @@ class FullscreenMixin:
     def finish_exit_fullscreen(self):
         self.init_sashes()
         self.render()
-        self.apply_title_colors()
-        self.root.after(250, lambda: (self.apply_title_colors(), self.set_alpha(1.0)))
+        self.apply_title_colors(True)
+        self.root.after(250, lambda: (self.apply_title_colors(True), self.set_alpha(1.0)))
 
     def set_alpha(self, v):
         try:

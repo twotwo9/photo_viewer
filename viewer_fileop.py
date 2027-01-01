@@ -9,6 +9,7 @@ from settings_store import save_settings
 from media_raw import is_raw
 from media_video import is_video
 from fileops import HAS_TRASH, pair_files, run_fileop, run_rotsave
+from hints import hint
 
 
 class FileOpMixin:
@@ -59,7 +60,7 @@ class FileOpMixin:
         if op == "delete":
             note = ("휴지통으로 보냅니다." if HAS_TRASH else
                     "휴지통을 쓸 수 없어 영구 삭제됩니다. 되돌릴 수 없습니다!\n"
-                    "(휴지통을 쓰려면 pip install send2trash)")
+                    + hint("trash_file"))
             if messagebox.askyesno(
                     "삭제", f"{target} 파일 {len(paths)}개를 삭제할까요?\n\n{note}",
                     icon="warning", parent=self.root):
@@ -105,6 +106,7 @@ class FileOpMixin:
     def show_progress(self, op, total, cancel):
         t = THEMES[self.settings["theme"]]
         win = tk.Toplevel(self.root)
+        win.withdraw()
         self.fileop_win = win
         win.title({"move": "이동 중", "copy": "복사 중", "delete": "삭제 중",
                    "rotsave": "회전 저장 중"}[op])
@@ -113,8 +115,6 @@ class FileOpMixin:
         win.transient(self.root)
         win.configure(bg=t["bg"])
         win.protocol("WM_DELETE_WINDOW", lambda: None)
-        win.after(80, self.apply_title_colors)
-        win.after(300, self.apply_title_colors)
         frame = ttk.Frame(win, padding=14)
         frame.pack(fill="both", expand=True)
         self.fileop_label = ttk.Label(frame, text="준비 중...", wraplength=390)
@@ -123,6 +123,7 @@ class FileOpMixin:
         self.fileop_bar.pack(fill="x", pady=12)
         ttk.Button(frame, text="취소", takefocus=False,
                    command=cancel.set).pack(anchor="e")
+        self.show_window_smooth(win)
         try:
             win.grab_set()
         except tk.TclError:

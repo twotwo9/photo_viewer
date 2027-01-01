@@ -25,6 +25,9 @@ from viewer_thumbs import ThumbsMixin
 from viewer_folders import FolderMixin
 from viewer_search import SearchMixin
 from dialogs import set_owner
+from app_icon import set_app_id, apply_app_icon
+from hints import hint
+import crash_log
 
 EXT_ALL = EXT + (RAW_EXT if HAS_RAWPY else ()) + (VIDEO_EXT if HAS_VLC else ())
 
@@ -33,6 +36,8 @@ class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin
     def __init__(self, root):
         self.root = root
         root.title("knode viewer")
+        set_app_id()
+        apply_app_icon(root)
 
         self.settings = load_settings()
         self.restore_geometry()
@@ -583,25 +588,33 @@ class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin
         except Exception as e:
             self.status.config(text=f"폴더 열기 실패: {e}")
             return
+        if path != self.cur_folder:
+            self.type_filter = "all"
+            self.view_memo = {}
         self.cur_folder = path
         self.anchor = None
         self.load_token += 1
         raw_skipped = video_skipped = 0
+        allf = []
         for n in names:
             low = n.lower()
             if low.endswith(EXT_ALL):
-                self.files.append(os.path.join(path, n))
+                allf.append(os.path.join(path, n))
             elif low.endswith(RAW_EXT):
                 raw_skipped += 1
             elif low.endswith(VIDEO_EXT):
                 video_skipped += 1
+        self.folder_all = allf
+        if self.type_filter != "all" and not any(self.type_kind(f) == self.type_filter for f in allf):
+            self.type_filter = "all"
+        self.files = [f for f in allf if self.type_match(f)]
         info = f"{path}  |  사진 {len(self.files)}장"
         if raw_skipped:
-            info += f"  |  RAW {raw_skipped}개는 pip install rawpy 후 표시됩니다"
+            info += "  |  " + hint("raw_skipped", n=raw_skipped)
         if video_skipped:
-            info += f"  |  동영상 {video_skipped}개는 VLC와 python-vlc 설치 후 표시됩니다"
+            info += "  |  " + hint("video_skipped", n=video_skipped)
         elif not (HAS_CV2 or HAS_AV) and any(is_video(f) for f in self.files):
-            info += "  |  동영상 썸네일은 pip install opencv-python 후 표시됩니다"
+            info += "  |  " + hint("video_thumb")
         self.status.config(text=info)
         self.img = None
         self.cur = None
@@ -621,5 +634,6 @@ class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin
 
 if __name__ == "__main__":
     root = tk.Tk()
+    crash_log.install(root)
     Viewer(root)
     root.mainloop()

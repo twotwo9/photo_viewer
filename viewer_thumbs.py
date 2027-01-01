@@ -13,6 +13,9 @@ from media_raw import is_raw, load_raw_thumb, load_raw_image
 from media_video import is_video, load_video_thumb
 
 
+LAZY_MIN = 1500
+
+
 class ThumbsMixin:
     # ---------- 썸네일 ----------
     @staticmethod
@@ -35,8 +38,22 @@ class ThumbsMixin:
         keep = set(self.files)
         for p in [p for p in cache if p not in keep]:
             del cache[p]
+        lazy = len(self.files) > LAZY_MIN
+        self.thumb_lazy = lazy
+        self.lazy_req = set()
+        self.lazy_busy = False
+        job = self.__dict__.get("lazy_job")
+        if job:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self.lazy_job = None
+        lo, hi = self.thumb_window(3) if lazy else (0, len(self.files))
         todo = []
         for i, p in enumerate(self.files):
+            if lazy and not (lo <= i < hi):
+                continue
             hit = cache.get(p)
             if hit is not None and hit[0] is not None and hit[0] == self.thumb_sig(p):
                 self.thumb_src[i] = hit[1]
@@ -50,13 +67,77 @@ class ThumbsMixin:
         if not self.__dict__.get("thumb_pruned"):
             self.thumb_pruned = True
             threading.Thread(target=self.thumb_disk_prune, daemon=True).start()
+        if lazy:
+            self.lazy_req.update(i for i, _ in todo)
+            self.lazy_job = self.root.after(250, self.thumb_lazy_tick)
         if not todo:
             return
+        if lazy:
+            self.lazy_busy = True
         threading.Thread(
-            target=self.thumb_worker,
+            target=self.thumb_worker_lazy if lazy else self.thumb_worker,
             args=(self.gen, todo, size),
             daemon=True,
         ).start()
+
+    # ----- 결과가 많을 때: 화면에 보이는 부분 위주로만 썸네일을 메모리에 둠 -----
+    def thumb_window(self, margin):
+        self.metrics()
+        c = self.canvas
+        top = c.canvasy(0)
+        bot = top + max(c.winfo_height(), self.cell_h)
+        r0 = max(0, int(top // self.cell_h) - margin)
+        r1 = int(bot // self.cell_h) + 1 + margin
+        return r0 * self.cols, min(len(self.files), r1 * self.cols)
+
+    def thumb_worker_lazy(self, gen, files, size):
+        try:
+            self.thumb_worker(gen, files, size)
+        finally:
+            self.lazy_busy = False
+
+    def thumb_lazy_tick(self):
+        self.lazy_job = None
+        if not self.__dict__.get("thumb_lazy"):
+            return
+        try:
+            n = len(self.files)
+            lo, hi = self.thumb_window(3)
+            klo, khi = self.thumb_window(24)
+            cache = self.__dict__.setdefault("thumb_cache", {})
+            for i in [i for i in self.thumb_src if i < klo or i >= khi]:
+                self.thumb_src.pop(i, None)
+                self.thumb_photos.pop(i, None)
+                if 0 <= i < n:
+                    cache.pop(self.files[i], None)
+            self.lazy_req = {i for i in self.lazy_req if klo <= i < khi}
+            if not self.lazy_busy:
+                size = self.settings["thumb_size"]
+                todo = []
+                for i in range(lo, hi):
+                    if i in self.thumb_photos or i in self.lazy_req:
+                        continue
+                    p = self.files[i]
+                    hit = cache.get(p)
+                    if hit is not None and hit[0] is not None and hit[0] == self.thumb_sig(p):
+                        self.thumb_src[i] = hit[1]
+                        photo = self.thumb_photo(i)
+                        self.thumb_photos[i] = photo
+                        item = self.items.get(i)
+                        if item:
+                            self.canvas.itemconfig(item[1], image=photo)
+                    else:
+                        cache.pop(p, None)
+                        todo.append((i, p))
+                if todo:
+                    mid = (lo + hi) // 2
+                    todo.sort(key=lambda t: abs(t[0] - mid))
+                    self.lazy_req.update(i for i, _ in todo)
+                    self.lazy_busy = True
+                    threading.Thread(target=self.thumb_worker_lazy,
+                                     args=(self.gen, todo, size), daemon=True).start()
+        finally:
+            self.lazy_job = self.root.after(250, self.thumb_lazy_tick)
 
     def thumb_worker(self, gen, files, size):
         for i, p in files:

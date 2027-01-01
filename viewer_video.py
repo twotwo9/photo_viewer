@@ -10,6 +10,7 @@ except Exception:
     HAS_VLC = False
 
 from media_video import fmt_ms
+from hints import hint
 
 
 class VideoMixin:
@@ -47,7 +48,7 @@ class VideoMixin:
         self.base_img = None
         self.cur = path
         if not HAS_VLC:
-            self.status.config(text="동영상 재생에는 VLC와 python-vlc가 필요합니다")
+            self.status.config(text=hint("play_vlc"))
             return
         self.show_video_ui()
         self.root.update_idletasks()

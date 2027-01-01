@@ -13,7 +13,8 @@ from search_index import (
     compile_query, run_query,
 )
 
-MAX_SHOW = 10000
+PAGE_SIZE = 1000  # 설정이 없을 때의 기본값
+MAX_TOTAL = 100000
 
 
 class SearchMixin:
@@ -39,10 +40,33 @@ class SearchMixin:
         self.search_entry.pack(side="left", fill="x", expand=True)
         ttk.Button(row, text="\u2715", width=2, takefocus=False,
                    command=self.clear_search).pack(side="left", padx=(4, 0))
-        self.folder_count = ttk.Label(self.pane_left, text="", anchor="w")
-        self.folder_count.pack(side="top", fill="x", padx=6, pady=(2, 0), before=self.left_pw)
-        self.search_info = ttk.Label(self.pane_left, text="", anchor="w")
-        self.search_info.pack(side="top", fill="x", padx=6, before=self.left_pw)
+        info_row = ttk.Frame(self.pane_left)
+        info_row.pack(side="top", fill="x", padx=6, pady=(2, 0), before=self.left_pw)
+        self.search_info = ttk.Label(info_row, text="", anchor="w")
+        self.search_info.pack(side="left")
+        self.folder_count = ttk.Label(info_row, text="", anchor="w")
+        self.folder_count.pack(side="left", fill="x", expand=True, padx=(12, 0))
+        self.folder_types = ttk.Frame(self.pane_left)
+        self.folder_types.pack(side="top", fill="x", padx=6, before=self.left_pw)
+        self.type_filter = "all"
+        self.folder_all = []
+        self.view_memo = {}
+
+        self.search_all = []
+        self.search_page = 0
+        self.search_pager = ttk.Frame(self.pane_left)
+        for txt, fn, w in (("\u00ab", lambda: self.search_goto(0), 3),
+                           ("\u2039 \uc774\uc804", lambda: self.search_goto(self.search_page - 1), 7)):
+            ttk.Button(self.search_pager, text=txt, width=w, takefocus=False,
+                       command=fn).pack(side="left", padx=(0, 2))
+        self.search_page_label = ttk.Label(self.search_pager, text="", anchor="center")
+        self.search_page_label.pack(side="left", fill="x", expand=True)
+        for txt, fn, w in (("\u00bb", lambda: self.search_goto(10 ** 9), 3),
+                           ("\ub2e4\uc74c \u203a", lambda: self.search_goto(self.search_page + 1), 7)):
+            ttk.Button(self.search_pager, text=txt, width=w, takefocus=False,
+                       command=fn).pack(side="right", padx=(2, 0))
+        self.root.bind("<Control-Next>", lambda e: self.search_goto_key(1))
+        self.root.bind("<Control-Prior>", lambda e: self.search_goto_key(-1))
 
         self.search_entry.bindtags((str(self.search_entry), "TEntry", "all"))
         self.search_entry.bind("<Escape>", lambda e: (self.clear_search(), "break")[1])
@@ -55,23 +79,90 @@ class SearchMixin:
         self.root.after(2500, self.search_reindex)
         self.root.after(100, self.search_poll)
 
+    TYPE_LABELS = (("photo", "사진"), ("raw", "RAW"), ("video", "동영상"))
+
+    @staticmethod
+    def type_kind(path):
+        if is_video(path):
+            return "video"
+        return "raw" if is_raw(path) else "photo"
+
+    def type_match(self, path):
+        return self.type_filter == "all" or self.type_kind(path) == self.type_filter
+
+    def clear_types(self):
+        for w in self.folder_types.winfo_children():
+            w.destroy()
+
+    def save_view_memo(self):
+        """지금 보던 보기(전체 또는 종류별)의 마지막 파일과 스크롤 위치를 기억"""
+        try:
+            top = self.canvas.yview()[0]
+        except Exception:
+            top = 0.0
+        self.view_memo[self.type_filter] = (self.cur, top)
+
+    def set_type_filter(self, kind):
+        if self.search_mode or not self.cur_folder:
+            return
+        self.save_view_memo()
+        self.type_filter = "all" if self.type_filter == kind else kind
+        self.refilter()
+
+    def refilter(self):
+        """현재 폴더에서 파일 종류별로 보기 (같은 버튼을 다시 누르면 전체)"""
+        if self.search_mode or not self.cur_folder:
+            return
+        keep = self.cur
+        memo = self.view_memo.get(self.type_filter)
+        self.files = [f for f in self.folder_all if self.type_match(f)]
+        self.anchor = None
+        self.load_token += 1
+        self.img = None
+        self.cur = None
+        self.sel = -1
+        self.show_image_ui()
+        self.clear_preview()
+        self.show_meta(None)
+        self.canvas.yview_moveto(0)
+        self.reload_thumbs()
+        if memo:
+            self.canvas.yview_moveto(memo[1])
+        if self.files:
+            idx = 0
+            for cand in ((memo[0] if memo else None), keep):
+                if cand in self.files:
+                    idx = self.files.index(cand)
+                    break
+            self.select(idx, focus=False, play=False)
+        names = dict(self.TYPE_LABELS)
+        what = "전체" if self.type_filter == "all" else names[self.type_filter]
+        self.status.config(text=f"{self.cur_folder}  |  {what} {len(self.files):,}개")
+        self.canvas.focus_set()
+
     def update_count_label(self):
-        if self.search_mode:
+        self.clear_types()
+        if self.search_mode or not self.cur_folder:
             self.folder_count.config(text="")
             return
-        n = len(self.files)
-        if not self.cur_folder:
-            self.folder_count.config(text="")
-            return
-        vid = sum(1 for f in self.files if is_video(f))
-        raw = sum(1 for f in self.files if is_raw(f))
-        pho = n - vid - raw
-        parts = [f"사진 {pho:,}"]
-        if raw:
-            parts.append(f"RAW {raw:,}")
-        if vid:
-            parts.append(f"동영상 {vid:,}")
-        self.folder_count.config(text=f"이 폴더 파일 {n:,}개  ({' · '.join(parts)})")
+        allf = self.folder_all
+        counts = {"photo": 0, "raw": 0, "video": 0}
+        for f in allf:
+            counts[self.type_kind(f)] += 1
+        text = f"전체 {len(allf):,}개"
+        if self.type_filter != "all":
+            text += f"  |  {len(self.files):,}개 표시"
+        self.folder_count.config(text=text)
+        present = [(k, n) for k, n in self.TYPE_LABELS if counts[k]]
+        if len(present) >= 2 or self.type_filter != "all":
+            for k, n in present:
+                on = self.type_filter == k
+                ttk.Button(self.folder_types, text=("\u2713 " if on else "") + f"{n} {counts[k]:,}",
+                           takefocus=False, command=lambda kk=k: self.set_type_filter(kk)
+                           ).pack(side="left", padx=(0, 4), pady=(2, 0))
+        elif present:
+            k, n = present[0]
+            ttk.Label(self.folder_types, text=f"{n} {counts[k]:,}").pack(side="left")
 
     def focus_search(self, e=None):
         self.search_entry.focus_set()
@@ -149,9 +240,9 @@ class SearchMixin:
 
     def search_worker(self, token, q, cq, items, stop):
         t0 = time.time()
-        res = run_query(items, cq, stop)
+        res = run_query(items, cq, stop, collect_max=MAX_TOTAL)
         if res is not None:
-            self.search_q.put(("res", token, q, res[0], res[1][:MAX_SHOW + 200], time.time() - t0))
+            self.search_q.put(("res", token, q, res[0], res[1], time.time() - t0))
 
     def search_poll(self):
         try:
@@ -167,7 +258,6 @@ class SearchMixin:
                         self.search_info.config(text=self.search_note)
                 elif msg[0] == "res" and msg[1] == self.search_token:
                     _, _, q, total, paths, dt = msg
-                    paths = [p for p in paths if os.path.exists(p)][:MAX_SHOW]
                     self.show_search_results(q, total, paths, dt)
         except queue.Empty:
             pass
@@ -176,9 +266,60 @@ class SearchMixin:
         self.root.after(100, self.search_poll)
 
     def show_search_results(self, q, total, paths, dt):
+        self.search_all = paths
+        self.search_query = q
+        self.search_total = total
+        self.search_dt = dt
+        self.show_search_page(0)
+
+    def page_size(self):
+        try:
+            return max(100, min(2000, int(self.settings.get("search_page_size", PAGE_SIZE))))
+        except Exception:
+            return PAGE_SIZE
+
+    def search_pages(self):
+        n = self.page_size()
+        return max(1, (len(self.search_all) + n - 1) // n)
+
+    def search_repage(self):
+        """설정에서 쪽당 개수를 바꾸면 지금 보던 위치가 포함된 쪽으로 다시 나눔"""
+        if not self.search_mode or not self.search_all:
+            return
+        old = self.__dict__.get("search_used_size", self.page_size())
+        first = self.search_page * old
+        self.show_search_page(first // self.page_size())
+
+    def search_goto(self, page):
+        if not self.search_mode:
+            return
+        page = max(0, min(page, self.search_pages() - 1))
+        if page != self.search_page:
+            self.show_search_page(page)
+
+    def search_goto_key(self, step):
+        if not self.search_mode:
+            return None
+        self.search_goto(self.search_page + step)
+        return "break"
+
+    def hide_search_pager(self):
+        try:
+            self.search_pager.pack_forget()
+        except tk.TclError:
+            pass
+
+    def show_search_page(self, page):
         if not self.search_mode:
             self.search_mode = True
             self.search_prev_file = self.cur
+        pages = self.search_pages()
+        page = max(0, min(page, pages - 1))
+        self.search_page = page
+        size = self.page_size()
+        self.search_used_size = size
+        a, b = page * size, (page + 1) * size
+        paths = [p for p in self.search_all[a:b] if os.path.exists(p)]
         self.files = paths
         self.anchor = None
         self.load_token += 1
@@ -190,10 +331,21 @@ class SearchMixin:
         self.show_meta(None)
         self.canvas.yview_moveto(0)
         self.reload_thumbs()
-        shown = f" (처음 {len(paths):,}개만 표시, 검색어를 더 구체적으로)" if total > len(paths) else ""
-        self.search_info.config(text=f"결과 {total:,}개{shown}  |  {dt * 1000:.0f}ms")
+        total = self.search_total
+        more = "+" if len(self.search_all) >= MAX_TOTAL else ""
+        if pages > 1:
+            first, last = a + 1, min(b, len(self.search_all))
+            self.search_page_label.config(text=f"{page + 1} / {pages} 쪽")
+            self.search_info.config(
+                text=f"결과 {total:,}{more}개  |  {first:,}~{last:,}번  |  {self.search_dt * 1000:.0f}ms")
+            self.search_pager.pack(side="top", fill="x", padx=6, pady=(2, 0), before=self.left_pw)
+            where = f"{page + 1}/{pages}쪽  |  Ctrl+PageUp/PageDown 으로 쪽 이동  |  "
+        else:
+            self.hide_search_pager()
+            self.search_info.config(text=f"결과 {total:,}{more}개  |  {self.search_dt * 1000:.0f}ms")
+            where = ""
         self.status.config(
-            text=f"검색: {q}  |  {total:,}개{shown}  |  더블클릭 또는 오른쪽 클릭으로 폴더 열기")
+            text=f"검색: {self.search_query}  |  {total:,}{more}개  |  {where}더블클릭 또는 오른쪽 클릭으로 폴더 열기")
 
     # ----- 검색 끝내기 / 폴더로 이동 -----
     def clear_search(self):
@@ -209,6 +361,7 @@ class SearchMixin:
     def leave_search(self, restore=False):
         was = self.search_mode
         self.search_mode = False
+        self.hide_search_pager()
         if not was:
             return
         self.set_search_text("")
@@ -253,6 +406,7 @@ class SearchMixin:
         self.search_token += 1
         self.search_stop.set()
         self.search_mode = False
+        self.hide_search_pager()
         self.set_search_text("")
         self.search_info.config(text=getattr(self, "search_note", ""))
         node = self.reveal(folder)
@@ -276,6 +430,7 @@ class SearchMixin:
             return
         if op in ("move", "delete") and done:
             moved = set(done)
+            self.search_all = [p for p in self.search_all if p not in moved]
             start = max(self.sel, 0)
             after = [f for f in self.files[start:] if f not in moved]
             remaining = [f for f in self.files if f not in moved]

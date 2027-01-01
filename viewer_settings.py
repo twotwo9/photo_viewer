@@ -10,6 +10,7 @@ from settings_store import save_settings
 from media_raw import HAS_RAWPY, is_raw
 from viewer_video import HAS_VLC
 from dialogs import centered_geometry
+from hints import hint
 
 
 class SettingsMixin:
@@ -19,9 +20,10 @@ class SettingsMixin:
             self.settings_win.lift()
             return
         win = tk.Toplevel(self.root)
+        win.withdraw()
         self.settings_win = win
         win.title("설정")
-        win.geometry(centered_geometry(440, 590))
+        win.geometry(centered_geometry(440, 630))
         win.resizable(False, False)
         win.transient(self.root)
         win.configure(bg=THEMES[self.settings["theme"]]["bg"])
@@ -32,8 +34,6 @@ class SettingsMixin:
             self.root.focus_set()
 
         win.protocol("WM_DELETE_WINDOW", close_win)
-        win.after(80, self.apply_title_colors)
-        win.after(300, self.apply_title_colors)
 
         btns = ttk.Frame(win)
         btns.pack(side="bottom", fill="x", padx=16, pady=8)
@@ -153,6 +153,40 @@ class SettingsMixin:
         dz_sp.bind("<FocusOut>", on_dz)
         ttk.Label(dz_row, text="%").pack(side="left")
 
+        ps_row = ttk.Frame(frame)
+        ps_row.pack(fill="x", pady=(10, 0))
+        ps_var = tk.StringVar(value=str(st["search_page_size"]))
+
+        def on_ps(_=None):
+            try:
+                v = max(100, min(2000, int(ps_var.get())))
+            except ValueError:
+                v = st["search_page_size"]
+            ps_var.set(str(v))
+            changed = v != st["search_page_size"]
+            st["search_page_size"] = v
+            save_settings(st)
+            if changed:
+                self.search_repage()
+
+        def on_ps_typing(*_):
+            try:
+                v = int(ps_var.get())
+            except ValueError:
+                return
+            if 100 <= v <= 2000:
+                st["search_page_size"] = v
+                save_settings(st)
+
+        ps_var.trace_add("write", on_ps_typing)
+        ttk.Label(ps_row, text="검색 결과 쪽당 개수").pack(side="left")
+        ps_sp = ttk.Spinbox(ps_row, from_=100, to=2000, increment=100, width=6,
+                            textvariable=ps_var, command=on_ps)
+        ps_sp.pack(side="left", padx=8)
+        ps_sp.bind("<Return>", on_ps)
+        ps_sp.bind("<FocusOut>", on_ps)
+        ttk.Label(ps_row, text="개 (100~2000)").pack(side="left")
+
         ttk.Separator(frame).pack(fill="x", pady=12)
         ttk.Label(frame, text="창 제목표시줄").pack(anchor="w")
         trow = ttk.Frame(frame)
@@ -211,11 +245,11 @@ class SettingsMixin:
         ).pack(anchor="w", pady=(16, 0))
         ttk.Label(
             frame,
-            text="RAW 지원: 사용 가능" if HAS_RAWPY else "RAW 지원 안 됨: pip install rawpy 필요",
+            text="RAW 지원: 사용 가능" if HAS_RAWPY else hint("set_raw"),
         ).pack(anchor="w", pady=(2, 0))
         ttk.Label(
             frame,
-            text="동영상 재생: 사용 가능" if HAS_VLC else "동영상 재생 안 됨: VLC 설치 + pip install python-vlc",
+            text="동영상 재생: 사용 가능" if HAS_VLC else hint("set_vlc"),
             wraplength=380,
         ).pack(anchor="w", pady=(2, 0))
 
@@ -416,3 +450,5 @@ class SettingsMixin:
 
         ttk.Button(btns, text="닫기", takefocus=False, command=close_win).pack(side="right")
         ttk.Button(btns, text="썸네일 크기 초기화", command=reset).pack(side="right", padx=6)
+
+        self.show_window_smooth(win)
