@@ -93,6 +93,17 @@ class SettingsMixin:
             variable=pair_var, command=on_pair,
         ).pack(anchor="w", pady=(16, 0))
 
+        confirm_var = tk.BooleanVar(value=st.get("confirm_drag_move", True))
+
+        def on_confirm():
+            st["confirm_drag_move"] = confirm_var.get()
+            save_settings(st)
+
+        ttk.Checkbutton(
+            frame, text="드래그로 폴더·사진을 옮길 때 먼저 확인 창 띄우기 (실수 방지)",
+            variable=confirm_var, command=on_confirm,
+        ).pack(anchor="w", pady=(8, 0))
+
         brow = ttk.Frame(frame)
         brow.pack(fill="x", pady=(10, 0))
         ttk.Label(brow, text="회전 저장 시 원본 보관 폴더 이름").pack(side="left")

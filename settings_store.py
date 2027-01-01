@@ -37,7 +37,7 @@ def load_settings():
     data = {
         "theme": "light", "thumb_size": THUMB_DEFAULT,
         "last_folder": "", "last_file": "", "geometry": "", "sash": [],
-        "show_meta": False, "meta_height": 260, "raw_develop": False, "maximized": False, "video_volume": 70, "skip_seconds": 10, "move_dest": "", "move_pairs": False,
+        "show_meta": False, "meta_height": 260, "raw_develop": False, "maximized": False, "video_volume": 70, "skip_seconds": 10, "move_dest": "", "move_pairs": False, "confirm_drag_move": True,
         "sel_btn_order": list(SEL_ORDER), "sel_btn_hidden": [],
         "title_color": "", "title_text_color": "", "backup_dir": "원본", "double_zoom": 50, "status_hidden": [],
         "meta_family": "", "meta_size": 9, "meta_bold": False,
@@ -84,6 +84,8 @@ def load_settings():
             data["move_dest"] = saved["move_dest"]
         if isinstance(saved.get("move_pairs"), bool):
             data["move_pairs"] = saved["move_pairs"]
+        if isinstance(saved.get("confirm_drag_move"), bool):
+            data["confirm_drag_move"] = saved["confirm_drag_move"]
         if isinstance(saved.get("maximized"), bool):
             data["maximized"] = saved["maximized"]
         if isinstance(saved.get("raw_develop"), bool):

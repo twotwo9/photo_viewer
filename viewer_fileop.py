@@ -1,9 +1,10 @@
 import os
 import threading
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog
 
 from theme import THEMES
+from dialogs import messagebox
 from settings_store import save_settings
 from media_raw import is_raw
 from media_video import is_video

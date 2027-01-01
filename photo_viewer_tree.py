@@ -22,11 +22,13 @@ from viewer_fileop import FileOpMixin
 from viewer_settings import SettingsMixin
 from viewer_preview import PreviewMixin
 from viewer_thumbs import ThumbsMixin
+from viewer_folders import FolderMixin
+from dialogs import set_owner
 
 EXT_ALL = EXT + (RAW_EXT if HAS_RAWPY else ()) + (VIDEO_EXT if HAS_VLC else ())
 
 
-class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin, PreviewMixin, ThumbsMixin):
+class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin, PreviewMixin, ThumbsMixin, FolderMixin):
     def __init__(self, root):
         self.root = root
         root.title("사진 뷰어")
@@ -268,6 +270,8 @@ class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin
         self.root.after(250, self.apply_title_colors)
         self.root.after(150, self.init_sashes)
         self.root.after(300, self.restore_last)
+        set_owner(self)
+        self.init_folder_tools()
 
     # ---------- 위치 기억 ----------
     def restore_geometry(self):
