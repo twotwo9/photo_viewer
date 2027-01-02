@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk, colorchooser
@@ -6,11 +9,51 @@ from theme import (
     THUMB_MIN, THUMB_MAX, THUMB_DEFAULT,
     SEL_BUTTON_LABELS, STATUS_ITEMS, THEMES,
 )
-from settings_store import save_settings
+from settings_store import (
+    save_settings, DEFAULT_SETTINGS, SETTINGS_FILE, CHECKED_FILE, THUMB_CACHE_DIR, INDEX_FILE, PINS_FILE,
+)
+from crash_log import LOG as CRASH_LOG
 from media_raw import HAS_RAWPY, is_raw
 from viewer_video import HAS_VLC
-from dialogs import centered_geometry
+from dialogs import centered_geometry, messagebox
 from hints import hint
+from app_icon import icon_for
+
+
+def data_paths():
+    """정보 탭에 보여 줄 저장 파일 목록 (이름, 실제 경로)"""
+    return [
+        ("설정", SETTINGS_FILE),
+        ("체크 목록", CHECKED_FILE),
+        ("썸네일 저장소 (폴더)", THUMB_CACHE_DIR),
+        ("검색 색인", INDEX_FILE),
+        ("고정한 검색", PINS_FILE),
+        ("오류 기록", CRASH_LOG),
+    ]
+
+
+def reveal_path(path, parent):
+    """탐색기에서 그 파일(폴더)이 선택된 상태로 열기. 없으면 들어 있을 폴더만 엽니다."""
+    path = os.path.normpath(path)
+    folder = os.path.dirname(path)
+    try:
+        exists = os.path.exists(path)
+        if sys.platform.startswith("win"):
+            if exists:
+                subprocess.Popen('explorer /select,"%s"' % path)
+            else:
+                os.startfile(folder)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", path] if exists else ["open", folder])
+        else:
+            subprocess.Popen(["xdg-open", folder])
+        if not exists:
+            messagebox.showinfo(
+                "폴더에서 보기",
+                "아직 만들어지지 않은 항목이라 들어갈 폴더만 열었습니다.\n"
+                "해당 기능을 한 번 사용하면 생깁니다.", parent=parent)
+    except Exception as e:
+        messagebox.showerror("폴더에서 보기", f"폴더를 열지 못했습니다.\n{e}", parent=parent)
 
 
 class SettingsMixin:
@@ -21,9 +64,10 @@ class SettingsMixin:
             return
         win = tk.Toplevel(self.root)
         win.withdraw()
+        icon_for(win)
         self.settings_win = win
         win.title("설정")
-        win.geometry(centered_geometry(440, 630))
+        win.geometry(centered_geometry(440, 660))
         win.resizable(False, False)
         win.transient(self.root)
         win.configure(bg=THEMES[self.settings["theme"]]["bg"])
@@ -49,6 +93,22 @@ class SettingsMixin:
         nb.add(tab_btn, text="버튼")
         tab_info = ttk.Frame(nb, padding=14)
         nb.add(tab_info, text="안내 문구")
+        tab_about = ttk.Frame(nb, padding=14)
+        nb.add(tab_about, text="정보")
+        ttk.Label(tab_about, text="프로그램이 저장하는 파일 위치", wraplength=390).pack(anchor="w")
+        ttk.Label(tab_about, text="설정과 기록은 프로그램 폴더가 아니라 아래의 사용자 폴더에 저장됩니다. "
+                                  "'폴더에서 보기'를 누르면 탐색기에서 그 파일이 선택된 채로 열립니다.",
+                  wraplength=390, justify="left").pack(anchor="w", pady=(2, 10))
+        for pname, ppath in data_paths():
+            pbox = ttk.Frame(tab_about)
+            pbox.pack(fill="x", pady=(0, 10))
+            ttk.Label(pbox, text=pname).pack(anchor="w")
+            prow = ttk.Frame(pbox)
+            prow.pack(fill="x", pady=(2, 0))
+            ttk.Button(prow, text="폴더에서 보기", width=12, takefocus=False,
+                       command=lambda p=ppath: reveal_path(p, win)).pack(side="right", anchor="n", padx=(8, 0))
+            ttk.Label(prow, text=os.path.normpath(ppath), wraplength=270,
+                      justify="left").pack(side="left", fill="x", expand=True)
         frame = tab_gen
 
         # 테마
@@ -115,13 +175,37 @@ class SettingsMixin:
         def on_backup(_=None):
             v = bvar.get().strip()
             if not v or any(c in v for c in '\\/:*?"<>|'):
-                v = "원본"
+                v = DEFAULT_SETTINGS["backup_dir"]
             bvar.set(v)
             st["backup_dir"] = v
             save_settings(st)
 
         bent.bind("<Return>", on_backup)
         bent.bind("<FocusOut>", on_backup)
+
+        keep_var = tk.BooleanVar(value=st.get("backup_keep", True))
+
+        def apply_keep_state():
+            bent.config(state="normal" if keep_var.get() else "disabled")
+
+        def on_keep():
+            if not keep_var.get():
+                if not messagebox.askyesno(
+                        "원본 보관 끄기",
+                        "원본을 보관하지 않으면 회전 저장 때 원본 사진이 회전한 사진으로 바뀌고,"
+                        " 원래 상태로 되돌릴 수 없습니다.\n계속할까요?",
+                        icon="warning", default="no", parent=win):
+                    keep_var.set(True)
+                    return
+            st["backup_keep"] = keep_var.get()
+            save_settings(st)
+            apply_keep_state()
+
+        ttk.Checkbutton(
+            frame, text="회전 저장 시 원본 파일 보관 (끄면 원본이 회전한 파일로 바뀜)",
+            variable=keep_var, command=on_keep,
+        ).pack(anchor="w", pady=(6, 0))
+        apply_keep_state()
 
         dz_row = ttk.Frame(frame)
         dz_row.pack(fill="x", pady=(10, 0))

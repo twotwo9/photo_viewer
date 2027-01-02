@@ -24,6 +24,8 @@ from viewer_preview import PreviewMixin
 from viewer_thumbs import ThumbsMixin
 from viewer_folders import FolderMixin
 from viewer_search import SearchMixin
+from viewer_pins import PinMixin
+from ime_fix import install as install_ime_fix
 from dialogs import set_owner
 from app_icon import set_app_id, apply_app_icon
 from hints import hint
@@ -32,12 +34,13 @@ import crash_log
 EXT_ALL = EXT + (RAW_EXT if HAS_RAWPY else ()) + (VIDEO_EXT if HAS_VLC else ())
 
 
-class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin, PreviewMixin, ThumbsMixin, FolderMixin, SearchMixin):
+class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin, PreviewMixin, ThumbsMixin, FolderMixin, SearchMixin, PinMixin):
     def __init__(self, root):
         self.root = root
         root.title("knode viewer")
         set_app_id()
         apply_app_icon(root)
+        install_ime_fix(root)
 
         self.settings = load_settings()
         self.restore_geometry()
@@ -452,6 +455,10 @@ class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin
         if self.fullscreen:
             self.exit_fullscreen()
         self.collect_ui_state()
+        try:
+            self.pin_autosave_now()
+        except Exception:
+            pass
         save_settings(self.settings)
         save_checked(self.checked)
         self.stop_video()

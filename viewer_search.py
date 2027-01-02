@@ -13,7 +13,7 @@ from search_index import (
     compile_query, run_query,
 )
 
-PAGE_SIZE = 1000  # 설정이 없을 때의 기본값
+PAGE_SIZE = 1500  # 설정이 없을 때의 기본값
 MAX_TOTAL = 100000
 
 
@@ -40,6 +40,7 @@ class SearchMixin:
         self.search_entry.pack(side="left", fill="x", expand=True)
         ttk.Button(row, text="\u2715", width=2, takefocus=False,
                    command=self.clear_search).pack(side="left", padx=(4, 0))
+        self.init_pins()
         info_row = ttk.Frame(self.pane_left)
         info_row.pack(side="top", fill="x", padx=6, pady=(2, 0), before=self.left_pw)
         self.search_info = ttk.Label(info_row, text="", anchor="w")
@@ -51,6 +52,12 @@ class SearchMixin:
         self.type_filter = "all"
         self.folder_all = []
         self.view_memo = {}
+        self.search_full = []
+        self.search_type = "all"
+        self.search_memo = {}
+        self.page_memo = {}
+        self.search_shown = None
+        self.search_snapshot = None
 
         self.search_all = []
         self.search_page = 0
@@ -65,6 +72,8 @@ class SearchMixin:
                            ("\ub2e4\uc74c \u203a", lambda: self.search_goto(self.search_page + 1), 7)):
             ttk.Button(self.search_pager, text=txt, width=w, takefocus=False,
                        command=fn).pack(side="right", padx=(2, 0))
+        self.root.bind("<Alt-Left>", self.return_to_search_key)
+        self.canvas.bind("<Alt-Left>", lambda e: (self.return_to_search_key(e), "break")[1], add="+")
         self.root.bind("<Control-Next>", lambda e: self.search_goto_key(1))
         self.root.bind("<Control-Prior>", lambda e: self.search_goto_key(-1))
 
@@ -103,7 +112,10 @@ class SearchMixin:
         self.view_memo[self.type_filter] = (self.cur, top)
 
     def set_type_filter(self, kind):
-        if self.search_mode or not self.cur_folder:
+        if self.search_mode:
+            self.set_search_type(kind)
+            return
+        if not self.cur_folder:
             return
         self.save_view_memo()
         self.type_filter = "all" if self.type_filter == kind else kind
@@ -140,29 +152,140 @@ class SearchMixin:
         self.status.config(text=f"{self.cur_folder}  |  {what} {len(self.files):,}개")
         self.canvas.focus_set()
 
-    def update_count_label(self):
-        self.clear_types()
-        if self.search_mode or not self.cur_folder:
-            self.folder_count.config(text="")
+    # ----- 검색 결과의 종류별 보기 / 보던 위치 기억 / 폴더 갔다가 돌아오기 -----
+    def apply_search_type(self):
+        if self.search_type == "all":
+            self.search_all = self.search_full
+        else:
+            self.search_all = [p for p in self.search_full
+                               if self.type_kind(p) == self.search_type]
+
+    def save_page_memo(self):
+        """지금 보는 쪽의 마지막 사진과 스크롤 위치를 (종류, 쪽)별로 기억"""
+        if not self.search_mode or self.search_shown is None:
             return
-        allf = self.folder_all
+        try:
+            top = self.canvas.yview()[0]
+        except Exception:
+            top = 0.0
+        self.page_memo[self.search_shown] = (
+            self.cur, top, self.__dict__.get("search_used_size", self.page_size()))
+
+    def save_search_view(self):
+        self.save_page_memo()
+        try:
+            top = self.canvas.yview()[0]
+        except Exception:
+            top = 0.0
+        self.search_memo[self.search_type] = (
+            self.search_page, self.cur, top, self.__dict__.get("search_used_size", self.page_size()))
+
+    def restore_search_view(self, fallback_file=None):
+        """현재 search_type 보기에서 마지막에 보던 쪽·사진·스크롤 위치로 표시"""
+        memo = self.search_memo.get(self.search_type)
+        size = self.page_size()
+        page, target, top = 0, fallback_file, None
+        if memo:
+            page, target, top, msize = memo
+            if msize != size:
+                top = None
+        if target is not None:
+            try:
+                idx = self.search_all.index(target)
+                new_page = idx // size
+                if new_page != page:
+                    top = None
+                page = new_page
+            except ValueError:
+                target = None
+        self.show_search_page(page, select_file=target, top=top)
+
+    def set_search_type(self, kind):
+        if not self.search_mode:
+            return
+        keep = self.cur
+        self.save_search_view()
+        self.search_type = "all" if self.search_type == kind else kind
+        self.apply_search_type()
+        self.restore_search_view(fallback_file=keep)
+        self.canvas.focus_set()
+
+    def make_search_snapshot(self):
+        """검색 결과를 떠나 폴더로 가기 전에, 보던 상태를 통째로 저장"""
+        if not self.search_mode or not self.search_full:
+            return
+        self.save_search_view()
+        self.search_snapshot = {
+            "query": self.search_query, "full": self.search_full,
+            "type": self.search_type, "memo": dict(self.search_memo),
+            "pages": dict(self.page_memo),
+            "total": self.search_total, "dt": self.search_dt,
+        }
+        self.pin_autosave_now()
+
+    def return_to_search(self):
+        snap = self.search_snapshot
+        if not snap or self.search_mode:
+            return
+        self.search_snapshot = None
+        if self.search_job:
+            self.root.after_cancel(self.search_job)
+            self.search_job = None
+        self.search_token += 1
+        self.search_stop.set()
+        self.search_full = snap["full"]
+        self.search_query = snap["query"]
+        self.search_total = snap["total"]
+        self.search_dt = snap["dt"]
+        self.search_type = snap["type"]
+        self.search_memo = snap["memo"]
+        self.page_memo = snap.get("pages", {})
+        self.search_shown = None
+        self.apply_search_type()
+        self.set_search_text(self.search_query)
+        self.restore_search_view()
+        self.canvas.focus_set()
+
+    def return_to_search_key(self, e=None):
+        if self.search_snapshot and not self.search_mode:
+            self.return_to_search()
+            return "break"
+        return None
+
+    def build_type_buttons(self, items, active, command):
         counts = {"photo": 0, "raw": 0, "video": 0}
-        for f in allf:
+        for f in items:
             counts[self.type_kind(f)] += 1
-        text = f"전체 {len(allf):,}개"
-        if self.type_filter != "all":
-            text += f"  |  {len(self.files):,}개 표시"
-        self.folder_count.config(text=text)
         present = [(k, n) for k, n in self.TYPE_LABELS if counts[k]]
-        if len(present) >= 2 or self.type_filter != "all":
+        if len(present) >= 2 or active != "all":
             for k, n in present:
-                on = self.type_filter == k
+                on = active == k
                 ttk.Button(self.folder_types, text=("\u2713 " if on else "") + f"{n} {counts[k]:,}",
-                           takefocus=False, command=lambda kk=k: self.set_type_filter(kk)
+                           takefocus=False, command=lambda kk=k: command(kk)
                            ).pack(side="left", padx=(0, 4), pady=(2, 0))
         elif present:
             k, n = present[0]
             ttk.Label(self.folder_types, text=f"{n} {counts[k]:,}").pack(side="left")
+
+    def update_count_label(self):
+        self.clear_types()
+        if self.search_mode:
+            self.folder_count.config(text="")
+            self.build_type_buttons(self.search_full, self.search_type, self.set_search_type)
+            return
+        if not self.cur_folder:
+            self.folder_count.config(text="")
+        else:
+            allf = self.folder_all
+            text = f"전체 {len(allf):,}개"
+            if self.type_filter != "all":
+                text += f"  |  {len(self.files):,}개 표시"
+            self.folder_count.config(text=text)
+            self.build_type_buttons(allf, self.type_filter, self.set_type_filter)
+        if self.search_snapshot:
+            ttk.Button(self.folder_types, text="\u21a9 \uac80\uc0c9 \uacb0\uacfc\ub85c \ub3cc\uc544\uac00\uae30",
+                       takefocus=False, command=self.return_to_search
+                       ).pack(side="right", padx=(4, 0), pady=(2, 0))
 
     def focus_search(self, e=None):
         self.search_entry.focus_set()
@@ -228,7 +351,10 @@ class SearchMixin:
         self.search_job = None
         q = self.search_var.get().strip()
         if not q:
+            self.pin_detach()
+            self.search_snapshot = None
             self.leave_search(restore=True)
+            self.update_count_label()
             return
         cq = compile_query(q)
         self.search_stop.set()
@@ -266,11 +392,31 @@ class SearchMixin:
         self.root.after(100, self.search_poll)
 
     def show_search_results(self, q, total, paths, dt):
+        pin = self.pending_pin
+        if pin and pin.get("query") == q:
+            if not paths and self.search_building and self.pin_retry < 40:
+                self.pin_retry += 1
+                self.status.config(text="색인을 만드는 중입니다. 잠시 후 고정한 검색을 다시 엽니다...")
+                self.root.after(1500, self.run_pin_search)
+                return
+            self.pending_pin = None
+        else:
+            pin = None
+            self.pin_detach()
+        self.search_full = paths
         self.search_all = paths
+        self.search_type = "all"
+        self.search_memo = {}
+        self.page_memo = {}
+        self.search_shown = None
+        self.search_snapshot = None
         self.search_query = q
         self.search_total = total
         self.search_dt = dt
-        self.show_search_page(0)
+        if pin:
+            self.apply_pin(pin)
+        else:
+            self.show_search_page(0)
 
     def page_size(self):
         try:
@@ -287,6 +433,7 @@ class SearchMixin:
         if not self.search_mode or not self.search_all:
             return
         old = self.__dict__.get("search_used_size", self.page_size())
+        self.page_memo = {}
         first = self.search_page * old
         self.show_search_page(first // self.page_size())
 
@@ -309,7 +456,8 @@ class SearchMixin:
         except tk.TclError:
             pass
 
-    def show_search_page(self, page):
+    def show_search_page(self, page, select_file=None, top=None):
+        self.save_page_memo()
         if not self.search_mode:
             self.search_mode = True
             self.search_prev_file = self.cur
@@ -318,6 +466,11 @@ class SearchMixin:
         self.search_page = page
         size = self.page_size()
         self.search_used_size = size
+        self.search_shown = (self.search_type, page)
+        if select_file is None and top is None:
+            pm = self.page_memo.get(self.search_shown)
+            if pm and pm[2] == size:
+                select_file, top = pm[0], pm[1]
         a, b = page * size, (page + 1) * size
         paths = [p for p in self.search_all[a:b] if os.path.exists(p)]
         self.files = paths
@@ -331,21 +484,30 @@ class SearchMixin:
         self.show_meta(None)
         self.canvas.yview_moveto(0)
         self.reload_thumbs()
-        total = self.search_total
-        more = "+" if len(self.search_all) >= MAX_TOTAL else ""
+        if top is not None:
+            self.canvas.yview_moveto(top)
+        if select_file is not None and select_file in self.files:
+            self.select(self.files.index(select_file), focus=False, play=False)
+        total = len(self.search_all)
+        more = "+" if len(self.search_full) >= MAX_TOTAL else ""
+        if self.search_type != "all":
+            names = dict(self.TYPE_LABELS)
+            total_txt = f"{names[self.search_type]} {total:,}{more}개 (전체 {len(self.search_full):,}개 중)"
+        else:
+            total_txt = f"결과 {total:,}{more}개"
         if pages > 1:
             first, last = a + 1, min(b, len(self.search_all))
             self.search_page_label.config(text=f"{page + 1} / {pages} 쪽")
             self.search_info.config(
-                text=f"결과 {total:,}{more}개  |  {first:,}~{last:,}번  |  {self.search_dt * 1000:.0f}ms")
+                text=f"{total_txt}  |  {first:,}~{last:,}번  |  {self.search_dt * 1000:.0f}ms")
             self.search_pager.pack(side="top", fill="x", padx=6, pady=(2, 0), before=self.left_pw)
             where = f"{page + 1}/{pages}쪽  |  Ctrl+PageUp/PageDown 으로 쪽 이동  |  "
         else:
             self.hide_search_pager()
-            self.search_info.config(text=f"결과 {total:,}{more}개  |  {self.search_dt * 1000:.0f}ms")
+            self.search_info.config(text=f"{total_txt}  |  {self.search_dt * 1000:.0f}ms")
             where = ""
         self.status.config(
-            text=f"검색: {self.search_query}  |  {total:,}{more}개  |  {where}더블클릭 또는 오른쪽 클릭으로 폴더 열기")
+            text=f"검색: {self.search_query}  |  {total:,}{more}개  |  {where}더블클릭 또는 오른쪽 클릭으로 폴더 열기 (Alt+← 로 검색 결과로 돌아옴)")
 
     # ----- 검색 끝내기 / 폴더로 이동 -----
     def clear_search(self):
@@ -355,7 +517,10 @@ class SearchMixin:
             self.search_job = None
         self.search_token += 1
         self.search_stop.set()
+        self.pin_detach()
+        self.search_snapshot = None
         self.leave_search(restore=True)
+        self.update_count_label()
         self.canvas.focus_set()
 
     def leave_search(self, restore=False):
@@ -381,6 +546,7 @@ class SearchMixin:
 
     def search_on_tree_select(self, _=None):
         if self.search_mode:
+            self.make_search_snapshot()
             self.search_token += 1
             self.search_stop.set()
             self.leave_search(restore=False)
@@ -403,6 +569,7 @@ class SearchMixin:
 
     def open_in_folder(self, path):
         folder = os.path.dirname(path)
+        self.make_search_snapshot()
         self.search_token += 1
         self.search_stop.set()
         self.search_mode = False
@@ -412,6 +579,7 @@ class SearchMixin:
         node = self.reveal(folder)
         if not node:
             self.status.config(text=f"폴더를 트리에서 찾을 수 없습니다: {folder}")
+            self.update_count_label()
             return
         self.pending_file = path
         if self.tree.selection() == (node,):
@@ -431,6 +599,7 @@ class SearchMixin:
         if op in ("move", "delete") and done:
             moved = set(done)
             self.search_all = [p for p in self.search_all if p not in moved]
+            self.search_full = [p for p in self.search_full if p not in moved]
             start = max(self.sel, 0)
             after = [f for f in self.files[start:] if f not in moved]
             remaining = [f for f in self.files if f not in moved]

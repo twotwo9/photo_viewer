@@ -36,3 +36,15 @@ def apply_app_icon(root):
             root._app_icon_img = img
         except Exception:
             pass
+
+
+def icon_for(win):
+    """제목표시줄이 있는 창마다 같은 아이콘을 직접 지정 (Windows)"""
+    if not sys.platform.startswith("win"):
+        return
+    ico = resource_path("knode viewer.ico")
+    if os.path.exists(ico):
+        try:
+            win.iconbitmap(ico)
+        except Exception:
+            pass

@@ -81,11 +81,17 @@ def rotate_img(im, ang):
     return im.transpose(table[ang]) if ang in table else im
 
 def save_rotated_file(path, ang, sub):
+    keep = bool(sub)
     folder = os.path.dirname(path)
     name = os.path.basename(path)
-    backup_dir = os.path.join(folder, sub)
-    os.makedirs(backup_dir, exist_ok=True)
+    backup_dir = os.path.join(folder, sub) if keep else None
+    if keep:
+        os.makedirs(backup_dir, exist_ok=True)
     tmp = os.path.join(folder, f".{name}.rot_tmp")
+    try:
+        orig_stat = os.stat(path)
+    except OSError:
+        orig_stat = None
     try:
         with Image.open(path) as src:
             fmt = src.format
@@ -130,9 +136,9 @@ def save_rotated_file(path, ang, sub):
             kw.pop("exif", None)
             rot.save(tmp, format=fmt, **kw)
 
-        backup = os.path.join(backup_dir, name)
+        backup = os.path.join(backup_dir, name) if keep else None
         moved = False
-        if not os.path.exists(backup):
+        if keep and not os.path.exists(backup):
             for attempt in range(5):
                 try:
                     shutil.move(path, backup)
@@ -142,15 +148,24 @@ def save_rotated_file(path, ang, sub):
                     if attempt == 4:
                         raise
                     time.sleep(0.2)
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    if moved:
+                        shutil.move(backup, path)
+                    raise
+                time.sleep(0.2)
+            except Exception:
+                if moved:
+                    shutil.move(backup, path)
+                raise
         try:
-            os.replace(tmp, path)
-        except Exception:
-            if moved:
-                shutil.move(backup, path)
-            raise
-        try:
-            st = os.stat(backup)
-            os.utime(path, (st.st_atime, st.st_mtime))
+            st = os.stat(backup) if moved or (keep and os.path.exists(backup)) else orig_stat
+            if st is not None:
+                os.utime(path, (st.st_atime, st.st_mtime))
         except Exception:
             pass
     finally:

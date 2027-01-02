@@ -155,7 +155,7 @@ class PreviewMixin:
         if self.space_down or self.img is None:
             return
         if abs(self.zoom - 1.0) < 0.01:
-            pct = self.settings.get("double_zoom", 50)
+            pct = self.settings.get("double_zoom", 260)
             w, h = self.view_size()
             new = max(ZOOM_MIN, min(MAX_SCALE / self.fit_scale(), 1 + pct / 100))
             r = new / self.zoom

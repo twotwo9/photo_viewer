@@ -5,18 +5,19 @@ from tkinter import ttk, filedialog
 
 from theme import THEMES
 from dialogs import messagebox, centered_geometry
-from settings_store import save_settings
+from settings_store import save_settings, DEFAULT_SETTINGS
 from media_raw import is_raw
 from media_video import is_video
 from fileops import HAS_TRASH, pair_files, run_fileop, run_rotsave
 from hints import hint
+from app_icon import icon_for
 
 
 class FileOpMixin:
     def backup_name(self):
         v = str(self.settings.get("backup_dir", "")).strip()
         if not v or any(c in v for c in '\\/:*?"<>|'):
-            return "원본"
+            return DEFAULT_SETTINGS["backup_dir"]
         return v
 
     def begin_rotsave(self):
@@ -31,7 +32,7 @@ class FileOpMixin:
                 "알림", "저장할 회전한 사진이 없습니다.\n(\u27f2 \u27f3 버튼이나 R 키로 먼저 회전하세요)",
                 parent=self.root)
             return
-        sub = self.backup_name()
+        sub = self.backup_name() if self.settings.get("backup_keep", True) else ""
         self.show_image_ui()
         self.img = None
         self.base_img = None
@@ -107,6 +108,7 @@ class FileOpMixin:
         t = THEMES[self.settings["theme"]]
         win = tk.Toplevel(self.root)
         win.withdraw()
+        icon_for(win)
         self.fileop_win = win
         win.title({"move": "이동 중", "copy": "복사 중", "delete": "삭제 중",
                    "rotsave": "회전 저장 중"}[op])
@@ -173,7 +175,10 @@ class FileOpMixin:
         if op == "delete" and HAS_TRASH:
             msg += " (휴지통)"
         if op == "rotsave" and done:
-            msg += f"\n원본은 각 사진 폴더 아래 '{self.backup_name()}' 폴더에 보관되었습니다."
+            if self.settings.get("backup_keep", True):
+                msg += f"\n원본은 각 사진 폴더 아래 '{self.backup_name()}' 폴더에 보관되었습니다."
+            else:
+                msg += "\n원본은 보관하지 않고 회전한 파일로 바꿨습니다."
         if cancelled:
             msg += "  (취소됨)"
         if errors:

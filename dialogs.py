@@ -57,6 +57,11 @@ def _make(title, parent):
     t = THEMES[o.settings["theme"]]
     win = tk.Toplevel(o.root)
     win.withdraw()
+    try:
+        from app_icon import icon_for
+        icon_for(win)
+    except Exception:
+        pass
     win.title(title or "")
     win.configure(bg=t["bg"])
     win.resizable(False, False)
@@ -195,6 +200,44 @@ def askstring(title, prompt, **kw):
         win.protocol("WM_DELETE_WINDOW", cancel)
         ent.select_range(0, "end")
         _show(win, o, master, ent)
+    finally:
+        try:
+            win.destroy()
+        except tk.TclError:
+            pass
+    return result[0]
+
+
+def askmemo(title, header, initial="", **kw):
+    """여러 줄 메모 입력 창. 저장하면 글자, 취소하면 None"""
+    parent = kw.get("parent")
+    o, t, win, master = _make(title, parent)
+    result = [None]
+    try:
+        tk.Label(win, text=header, bg=t["bg"], fg=t["fg"], justify="left", anchor="w",
+                 wraplength=470).pack(fill="x", padx=20, pady=(16, 6))
+        box = tk.Text(win, width=54, height=6, wrap="word", bg=t["field"], fg=t["fg"],
+                      insertbackground=t["fg"], relief="solid", borderwidth=1)
+        box.pack(padx=20, pady=(0, 6))
+        box.insert("1.0", initial)
+        row = tk.Frame(win, bg=t["bg"])
+        row.pack(fill="x", padx=16, pady=(6, 14))
+
+        def ok(_=None):
+            result[0] = box.get("1.0", "end").strip()
+            win.destroy()
+            return "break"
+
+        def cancel(_=None):
+            win.destroy()
+
+        ttk.Button(row, text="취소", width=8, command=cancel).pack(side="right", padx=(8, 0))
+        ttk.Button(row, text="저장", width=8, command=ok).pack(side="right")
+        tk.Label(row, text="Ctrl+Enter 로 저장", bg=t["bg"], fg=t["fg"]).pack(side="left", padx=4)
+        box.bind("<Control-Return>", ok)
+        win.bind("<Escape>", cancel)
+        win.protocol("WM_DELETE_WINDOW", cancel)
+        _show(win, o, master, box)
     finally:
         try:
             win.destroy()
