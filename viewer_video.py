@@ -144,6 +144,9 @@ class VideoMixin:
         self.video_toggle()
 
     def poll_right_click(self):
+        if self.__dict__.get("inline_editor") is not None:
+            self.click_job = self.root.after(40, self.poll_right_click)
+            return
         self.click_job = None
         if not self.video_mode:
             return

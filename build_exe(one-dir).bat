@@ -28,7 +28,7 @@ if not exist "%ENTRY%" goto :no_entry
 echo.
 echo [1/4] Installing build packages: pyinstaller, pillow
 python -m pip install --upgrade pip
-python -m pip install --upgrade pyinstaller pillow
+python -m pip install --upgrade pyinstaller pillow numpy
 if errorlevel 1 goto :pip_fail
 
 echo.
