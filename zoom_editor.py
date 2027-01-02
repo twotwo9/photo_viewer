@@ -1,4 +1,10 @@
 import math
+import csv
+import queue
+import time
+from collections import deque
+from tkinter import ttk, filedialog
+from preview_pipeline import PreviewWorker
 from PIL import Image, ImageTk
 from adjust_editor import AdjustEditor
 from photo_adjust import adjust_photo
@@ -6,6 +12,12 @@ from photo_adjust import adjust_photo
 
 class ZoomEditor(AdjustEditor):
     def __init__(self, *args, **kwargs):
+        self.preview_worker = PreviewWorker()
+        self.preview_poll_job = None
+        self.preview_settle_job = None
+        self.preview_request_key = None
+        self.last_adjust_input = 0.
+        self.performance_rows = deque(maxlen=500)
         self.view_zoom = 1.
         self.pan = (0., 0.)
         self.scrub = None
@@ -13,6 +25,8 @@ class ZoomEditor(AdjustEditor):
         self.last_size = None
         self.zoom_job = None
         self.pending_zoom = None
+        self.pan_job = None
+        self.pending_pan = None
         self.double_restore = None
         super().__init__(*args, **kwargs)
         self.cv.bind('<Shift-ButtonPress-1>', self.scrub_start)
@@ -29,7 +43,9 @@ class ZoomEditor(AdjustEditor):
                            ('<bracketright>', 1.2), ('<equal>', 1.2), ('<plus>', 1.2), ('<KP_Add>', 1.2)]:
             self.win.bind_class(self.key_tag, seq, self.key_zoom(ratio))
         self.win.bind_class(self.key_tag, '<Key-0>', self.key_fit)
-        self.info.configure(wraplength=0, width=1)
+        self.info.configure(wraplength=0, width=0)
+        self.preview_poll_job = self.win.after(15, self.poll_render)
+        self.redraw()
 
     def typing(self, event):
         return event.widget.winfo_class() in ('Entry', 'TEntry', 'Text', 'Spinbox', 'TSpinbox', 'TCombobox')
@@ -128,23 +144,38 @@ class ZoomEditor(AdjustEditor):
         return super().on_release(event)
 
     def pan_press(self, event):
+        self.flush_zoom()
+        self.flush_pan()
+        self.cv.focus_set()
         self.pan_start = (event.x, event.y, self.pan)
         return 'break'
 
     def pan_move(self, event):
         if self.pan_start:
             x, y, (px, py) = self.pan_start
-            self.pan = (px+event.x-x, py+event.y-y)
-            self.redraw()
+            self.pending_pan = (px+event.x-x, py+event.y-y)
+            if self.pan_job is None:
+                self.pan_job = self.win.after(16, self.flush_pan)
         return 'break'
 
     def pan_release(self, event):
+        if self.pan_start:
+            self.pan_move(event)
+            self.flush_pan()
         self.pan_start = None
         return 'break'
 
+    def flush_pan(self):
+        if self.pan_job is not None:
+            self.win.after_cancel(self.pan_job)
+            self.pan_job = None
+        if self.pending_pan is not None and self.alive():
+            self.pan, self.pending_pan = self.pending_pan, None
+            self.redraw()
+
     def redraw(self):
         self.redraw_job = None
-        if not self.alive(): return
+        if not self.alive() or getattr(self, "suspended", False): return
         iw, ih = self.im.size
         if self.last_size is not None and self.last_size != (iw, ih):
             self.view_zoom, self.pan = 1., (0., 0.)
@@ -160,39 +191,103 @@ class ZoomEditor(AdjustEditor):
         self.scale = scale
         x, y = (cw-dw)/2+px, (ch-dh)/2+py
         self.off = (x, y)
-        left, top, right, bottom = max(0., x), max(0., y), min(float(cw), x+dw), min(float(ch), y+dh)
-        box = ((left-x)/scale, (top-y)/scale,
-               (right-x)/scale, (bottom-y)/scale)
-        out = (max(1, round(right-left)), max(1, round(bottom-top)))
-        if self.pending():
-            # Process the visible original-image region rather than a whole-image thumbnail.
-            pad = 16
-            region = (max(0, math.floor(box[0])-pad), max(0, math.floor(box[1])-pad),
-                      min(iw, math.ceil(box[2])+pad), min(ih, math.ceil(box[3])+pad))
-            values = self.values()
-            key = (id(self.im), region, tuple(sorted(values.items())))
-            if getattr(self, '_region_key', None) != key:
-                patch = self.im.crop(region)
-                patch.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
-                self._region_image = adjust_photo(patch, values)
-                self._region_key = key
-            patch = self._region_image
-            rx = patch.width / (region[2]-region[0])
-            ry = patch.height / (region[3]-region[1])
-            local_box = ((box[0]-region[0])*rx, (box[1]-region[1])*ry,
-                         (box[2]-region[0])*rx, (box[3]-region[1])*ry)
-            disp = patch.resize(out, Image.Resampling.BILINEAR, box=local_box)
-        else:
-            self._region_key = None
-            self._region_image = None
-            disp = self.im.resize(out, Image.Resampling.BILINEAR, box=box)
-        self.photo = ImageTk.PhotoImage(disp)
-        self.cv.delete('all')
-        self.cv.create_image(left, top, anchor='nw', image=self.photo)
-        if self.sel: self.draw_sel()
+        values = self.values()
+        coarse = self.pending() and time.perf_counter()-self.last_adjust_input < .18
+        key = (id(self.im), tuple(sorted(values.items())), cw, ch, scale, x, y, coarse)
+        if key == self.preview_request_key:
+            self.cv.delete('sel')
+            if self.sel: self.draw_sel()
+            return
+        reason = getattr(self, '_preview_reason', 'view_or_source')
+        self._preview_reason = 'view_or_source'
+        self.preview_request_key = key
+        self.preview_worker.submit((self.im, values, (cw, ch), (scale, x, y), coarse,
+            {'input_at': self.last_adjust_input if reason in ('adjustment', 'settled_adjustment') and self.last_adjust_input > 0 else None,
+             'trigger': reason, 'view_zoom': self.view_zoom}))
         self.update_buttons()
-        note = ' | 현재 영역 보정 미리보기' if self.pending() else ''
-        self.info.config(text=f'{iw} x {ih} px | 확대율 {scale*100:.1f}%{note}')
+
+    def build_adjustments(self, body):
+        super().build_adjustments(body)
+        ttk.Button(body, text='성능 측정 저장', command=self.export_performance).pack(fill='x', pady=(0, 4))
+
+    def schedule_adjust(self):
+        if not self.preview_ready or self.suspend_adjust or getattr(self, 'closed', False): return
+        self.last_adjust_input = time.perf_counter()
+        self._preview_reason = 'adjustment'
+        self.preview_worker.invalidate()
+        self.preview_request_key = None
+        if self.preview_settle_job is not None:
+            self.win.after_cancel(self.preview_settle_job)
+        self.preview_settle_job = self.win.after(220, self.settle_render)
+        super().schedule_adjust()
+
+    def settle_render(self):
+        self.preview_settle_job = None
+        if not self.closed:
+            self._preview_reason = 'settled_adjustment'
+            self.redraw()
+
+    def clear_adjust(self):
+        self.preview_worker.invalidate()
+        self.preview_request_key = None
+        return super().clear_adjust()
+
+    def poll_render(self):
+        self.preview_poll_job = None
+        if self.closed: return
+        try:
+            while True:
+                token, display, metrics, submitted, error = self.preview_worker.results.get_nowait()
+                if token != self.preview_worker.generation:
+                    self.preview_worker.mark_not_displayed(token, 'discarded_stale')
+                    continue
+                if getattr(self, 'suspended', False):
+                    self.preview_worker.mark_not_displayed(token, 'hidden_editor')
+                    self.preview_request_key = None
+                    continue
+                if error:
+                    self.preview_request_key = None
+                    self.status_note('보정 미리보기 오류: ' + error)
+                    continue
+                started = time.perf_counter()
+                photo = ImageTk.PhotoImage(display)
+                if getattr(self, '_view_item', None) is None:
+                    self._view_item = self.cv.create_image(0, 0, anchor='nw', image=photo)
+                else:
+                    self.cv.itemconfigure(self._view_item, image=photo)
+                self.photo = photo
+                self.cv.delete('sel')
+                if self.sel: self.draw_sel()
+                self.update_buttons()
+                finished = time.perf_counter()
+                metrics['tk_update_ms'] = (finished-started)*1000
+                metrics['request_to_tk_ms'] = (finished-submitted)*1000
+                self.performance_rows.append(metrics)
+                self.preview_worker.mark_displayed(token, metrics['tk_update_ms'], metrics['request_to_tk_ms'], finished)
+                note = ' | 보정 미리보기' if self.pending() else ''
+                self.info.config(text=f'{self.im.width} x {self.im.height} px | 확대율 {self.scale*100:.1f}%{note}')
+        except queue.Empty:
+            pass
+        finally:
+            if not self.closed: self.preview_poll_job = self.win.after(15, self.poll_render)
+
+    def export_performance(self):
+        rows = self.preview_worker.snapshot_metrics()
+        if not rows:
+            self.status_note('미리보기가 표시된 뒤 다시 시도해 주세요.')
+            return
+        path = filedialog.asksaveasfilename(parent=self.win, title='성능 측정 저장',
+            initialfile='photo_viewer_preview_performance.csv', defaultextension='.csv',
+            filetypes=[('CSV', '*.csv')])
+        if not path: return
+        try:
+            with open(path, 'w', newline='', encoding='utf-8-sig') as file:
+                writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+                writer.writeheader()
+                writer.writerows(rows)
+            self.status_note('최신 요청·취소·대기·표시 기록(최대 500건)을 저장했습니다.')
+        except Exception as error:
+            self.status_note('성능 측정 저장 실패: ' + str(error))
 
     def preview_adjust(self):
         self.adjust_job = None
@@ -203,6 +298,16 @@ class ZoomEditor(AdjustEditor):
         self.redraw()
 
     def destroy(self):
+        self.preview_worker.close()
+        for name in ('preview_poll_job', 'preview_settle_job'):
+            job = getattr(self, name, None)
+            if job is not None:
+                self.win.after_cancel(job)
+                setattr(self, name, None)
+        if self.pan_job is not None:
+            self.win.after_cancel(self.pan_job)
+            self.pan_job = None
+        self.pending_pan = None
         if self.zoom_job is not None:
             self.win.after_cancel(self.zoom_job)
             self.zoom_job = None

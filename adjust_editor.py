@@ -18,8 +18,6 @@ class AdjustEditor(InlineEditor):
         self.preview_watch_job = None
         self.last_preview_values = None
         super().__init__(*args, **kwargs)
-        self.preview_base = self.im.copy()
-        self.preview_base.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
         self.preview_ready = True
         self.preview_watch_job = self.win.after(0, self.watch_preview)
 
@@ -33,7 +31,9 @@ class AdjustEditor(InlineEditor):
                  ('contrast', '대비', -100, 100), ('highlights', '밝은 영역', -100, 100),
                  ('shadows', '어두운 영역', -100, 100), ('vibrance', '활기', -100, 100),
                  ('sharpness', '선명 효과', 0, 100), ('noise', '노이즈 감소', 0, 100)]
+        group = body
         for key, label, lo, hi in specs:
+            body = group
             var = tk.DoubleVar(master=self.win, value=0)
             self.adjust_vars[key] = var
             row = ttk.Frame(body); row.pack(fill='x', pady=(4, 0))
@@ -44,11 +44,37 @@ class AdjustEditor(InlineEditor):
                 lab.config(text=f'{v.get():.2f}' if k == 'exposure' else f'{v.get():.0f}')
                 self.schedule_adjust()
             var.trace_add('write', change)
-            ttk.Scale(body, from_=lo, to=hi, variable=var, command=lambda _value: self.schedule_adjust()).pack(fill='x')
+            slider_row = ttk.Frame(body)
+            slider_row.pack(fill='x', pady=(0, 3))
+            ttk.Button(slider_row, text='초기화', width=0, style='PaletteCompact.TButton', takefocus=False,
+                       command=lambda k=key: self.reset_one_adjust(k)).pack(side='right', padx=(3, 0))
+            step = 0.05 if key == 'exposure' else 1
+            ttk.Button(slider_row, text='−', width=2, style='PaletteStep.TButton', takefocus=False,
+                       command=lambda k=key, n=step, low=lo, high=hi:
+                           self.step_adjust(k, -n, low, high)).pack(side='left')
+            ttk.Button(slider_row, text='+', width=2, style='PaletteStep.TButton', takefocus=False,
+                       command=lambda k=key, n=step, low=lo, high=hi:
+                           self.step_adjust(k, n, low, high)).pack(side='right', padx=(2, 0))
+            ttk.Scale(slider_row, from_=lo, to=hi, variable=var,
+                      command=lambda _value: self.schedule_adjust()).pack(side='left', fill='x', expand=True)
+        body = group
         ttk.Button(body, text='보정 적용', command=self.commit_adjust).pack(fill='x', pady=(6, 0))
-        ttk.Button(body, text='보정 슬라이더 초기화', command=self.reset_adjust).pack(fill='x')
         ttk.Label(body, text='슬라이더를 움직이면 미리보기가 바뀝니다.\n보정 적용은 전체 크기 확정입니다.\n저장·복사 때는 자동 적용됩니다.', wraplength=220).pack(anchor='w', pady=4)
         ttk.Separator(body).pack(fill='x', pady=8)
+
+    def step_adjust(self, key, amount, low, high):
+        var = self.adjust_vars.get(key)
+        if var is None:
+            return
+        value = round(max(low, min(high, var.get() + amount)), 2)
+        var.set(value)
+        self.schedule_adjust()
+
+    def reset_one_adjust(self, key):
+        if key not in self.adjust_vars:
+            return
+        self.adjust_vars[key].set(DEFAULTS.get(key, 0))
+        self.schedule_adjust()
 
     def values(self):
         return {k: v.get() for k, v in self.adjust_vars.items()}

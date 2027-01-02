@@ -38,6 +38,7 @@ def save_checked(paths):
         pass
 
 DEFAULT_SETTINGS = {
+    "editor_sections_open": {},
     "theme": "dark", "thumb_size": THUMB_DEFAULT,
     "last_folder": "", "last_file": "", "geometry": "1400x780+52+52", "sash": [306, 821, 1920],
     "show_meta": True, "meta_height": 254, "raw_develop": False, "maximized": True,
@@ -58,6 +59,10 @@ def load_settings():
             saved = json.load(f)
         if saved.get("theme") in THEMES:
             data["theme"] = saved["theme"]
+        sections = saved.get("editor_sections_open")
+        if isinstance(sections, dict):
+            data["editor_sections_open"] = {key: value for key, value in sections.items()
+                                            if isinstance(key, str) and isinstance(value, bool)}
         size = int(saved.get("thumb_size", THUMB_DEFAULT))
         data["thumb_size"] = max(THUMB_MIN, min(THUMB_MAX, size))
         for key in ("last_folder", "last_file", "geometry"):

@@ -54,6 +54,20 @@ def load_raw_image(path, develop):
                 pass
         return Image.fromarray(raw.postprocess(use_camera_wb=True, half_size=not develop))
 
+def load_raw_edit_image(path):
+    """편집 진입 시 썸네일과 같은 내장 이미지를 우선 사용한다."""
+    with rawpy.imread(path) as raw:
+        try:
+            image = _thumb_to_image(raw.extract_thumb(), raw)
+            image.load()
+            image.info["knode_raw_edit_source"] = "embedded"
+            return image
+        except Exception:
+            image = Image.fromarray(raw.postprocess(use_camera_wb=True, half_size=True))
+            image.info["knode_raw_edit_source"] = "developed_fallback"
+            return image
+
+
 def _exif_parts(exif):
     try:
         sub = exif.get_ifd(0x8769)

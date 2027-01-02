@@ -567,6 +567,10 @@ class ThumbsMixin:
         n = len(self.checked) or (1 if self.cur and os.path.exists(self.cur) else 0)
         m = tk.Menu(self.root, tearoff=0, bd=0, bg=t["field"], fg=t["fg"],
                     activebackground=t["select_bg"], activeforeground=t["select_fg"])
+        target = self.files[i] if i is not None else self.cur
+        if target and not is_video(target):
+            m.add_command(label="이미지 편집", command=lambda p=target: self.edit_image_file(p))
+            m.add_separator()
         if i is not None:
             label = "이 사진 체크 해제" if self.files[i] in self.checked else "이 사진 체크"
             m.add_command(label=label, command=lambda: self.toggle_check(i))

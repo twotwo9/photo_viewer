@@ -2,14 +2,15 @@ import os
 import tempfile
 import time
 
-from PIL import Image
+from PIL import Image, ImageOps
+from tkinter import filedialog
 
 import image_edit as ie
 from dialogs import messagebox
-from media_video import grab_video_frame
+from media_video import grab_video_frame, is_video
 from viewer_video import vlc, HAS_VLC
-from zoom_editor import ZoomEditor
-from media_raw import is_raw, load_raw_image, HAS_RAWPY
+from raw_mode_editor import RawModeEditor, load_mode_image, MODES
+from media_raw import is_raw, load_raw_edit_image, HAS_RAWPY
 import threading
 import queue
 
@@ -20,12 +21,16 @@ class CaptureMixin:
     # ---------- 캡처하고 바로 편집 ----------
     def init_capture(self):
         self.raw_edit_busy = False
+        self.raw_edit_mode = MODES[0]
         self.inline_editor = None
         self.editors = []
         self.capture_seen = set()
 
     def capture_and_edit(self):
         if self.inline_editor is not None:
+            if getattr(self.inline_editor, 'suspended', False):
+                self.inline_editor.resume_editor()
+                return
             self.inline_editor.cv.focus_set()
             return
         if self.raw_edit_busy:
@@ -46,17 +51,95 @@ class CaptureMixin:
         default = self.capture_default_path(ext, "")
         self.open_editor(im, default, f"{os.path.basename(self.cur)} ({note})")
 
+    def choose_edit_file(self):
+        if self.raw_edit_busy:
+            self.status.config(text="파일을 불러오는 중입니다. 잠시 기다려 주세요.")
+            return
+        path = filedialog.askopenfilename(
+            parent=self.root, title="편집할 이미지 불러오기",
+            initialdir=os.path.dirname(self.cur) if self.cur else os.path.expanduser("~"),
+            filetypes=[("사진 및 RAW", "*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff *.gif *.cr2 *.cr3 *.nef *.arw *.raf *.orf *.rw2 *.dng"),
+                       ("모든 파일", "*.*")])
+        if path:
+            self.edit_image_file(path)
+
+    def edit_image_file(self, path):
+        if self.inline_editor is not None and getattr(self.inline_editor, 'suspended', False):
+            self.inline_editor.resume_editor()
+            self.status.config(text='보관 중인 편집 작업으로 돌아왔습니다. 새 파일은 편집기의 불러오기를 사용하세요.')
+            return
+        if self.raw_edit_busy:
+            return
+        if is_video(path):
+            messagebox.showinfo("이미지 편집", "동영상은 재생 화면의 캡처·편집을 사용하세요.", parent=self.root)
+            return
+        if is_raw(path) and not HAS_RAWPY:
+            messagebox.showinfo("이미지 편집", "RAW 기능을 사용할 수 없는 버전입니다.", parent=self.root)
+            return
+        current_editor = self.inline_editor
+        raw_mode = getattr(self, "raw_edit_mode", MODES[0])
+        self.raw_edit_busy = True
+        result = queue.Queue()
+        self.status.config(text="편집할 이미지 파일을 불러오는 중입니다...")
+        def work():
+            try:
+                if is_raw(path):
+                    image = load_mode_image(path, raw_mode)
+                else:
+                    with Image.open(path) as source:
+                        image = ImageOps.exif_transpose(source).convert("RGBA")
+                result.put((image, None))
+            except Exception as error:
+                result.put((None, str(error)))
+        threading.Thread(target=work, daemon=True).start()
+        def poll():
+            try:
+                image, error = result.get_nowait()
+            except queue.Empty:
+                self.root.after(80, poll)
+                return
+            self.raw_edit_busy = False
+            if error:
+                messagebox.showerror("이미지 불러오기 실패", error, parent=self.root)
+                return
+            if self.inline_editor is not current_editor:
+                return
+            if current_editor is not None and not current_editor.confirm_discard():
+                return
+            stem = os.path.splitext(os.path.basename(path))[0]
+            ext = os.path.splitext(path)[1].lower()
+            if ext not in KEEP_EXTS:
+                ext = ".png"
+            default = ie.unique_path(os.path.dirname(path), stem + "_편집", ext)
+            if self.video_mode and self.vlc_player is not None:
+                try:
+                    self.vlc_player.set_pause(1)
+                    self.btn_play.config(text="▶")
+                except Exception:
+                    pass
+            if current_editor is None:
+                self.open_editor(image, default, os.path.basename(path))
+                self.inline_editor.saved_im = self.inline_editor.im
+                self.inline_editor.update_buttons()
+            else:
+                current_editor.replace_source(image, default, os.path.basename(path))
+            self.status.config(text="이미지 파일을 불러왔습니다. 기본 저장은 새 편집 파일로 저장합니다.")
+            if is_raw(path):
+                self.raw_edit_source_notice(image)
+        self.root.after(80, poll)
+
     def open_raw_edit(self):
         if not HAS_RAWPY:
             messagebox.showinfo("RAW 편집", "RAW 기능을 사용할 수 없는 버전입니다.", parent=self.root)
             return
         path = self.cur
+        raw_mode = getattr(self, "raw_edit_mode", MODES[0])
         default = self.capture_default_path(".png", "_RAW보정")
         self.raw_edit_busy = True
         result = queue.Queue()
-        self.status.config(text="RAW 원본을 현상하는 중입니다...")
+        self.status.config(text="RAW 편집 이미지를 준비하는 중입니다...")
         def work():
-            try: result.put((load_raw_image(path, True), None))
+            try: result.put((load_mode_image(path, raw_mode), None))
             except Exception as error: result.put((None, str(error)))
         threading.Thread(target=work, daemon=True).start()
         def poll():
@@ -68,8 +151,13 @@ class CaptureMixin:
             if error:
                 messagebox.showerror("RAW 편집", error, parent=self.root)
             elif self.cur == path and self.inline_editor is None:
-                self.open_editor(image, default, os.path.basename(path) + " (RAW 현상)")
+                self.open_editor(image, default, os.path.basename(path) + " (RAW 표시 이미지)")
+                self.raw_edit_source_notice(image)
         self.root.after(80, poll)
+
+    def raw_edit_source_notice(self, image):
+        context = image.info.get("knode_raw_context", {})
+        self.status.config(text=context.get("note", "RAW 이미지를 불러왔습니다."))
 
     def photo_capture_image(self):
         """확대해서 보는 중이면 화면에 보이는 부분, 아니면 사진 전체 (회전한 상태 그대로)"""
@@ -155,7 +243,7 @@ class CaptureMixin:
 
     # ----- 편집 창 -----
     def open_editor(self, im, default_path, caption):
-        ed = ZoomEditor(self, im, default_path, caption)
+        ed = RawModeEditor(self, im, default_path, caption)
         self.inline_editor = ed
         self.editors.append(ed)
         self.status.config(text="캡처했습니다. 편집한 뒤 저장하세요.")
