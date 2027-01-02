@@ -492,6 +492,7 @@ class ThumbsMixin:
             "rot_left": lambda: self.rotate_view(-90),
             "rot_right": lambda: self.rotate_view(90),
             "rotsave": self.begin_rotsave,
+            "capture": self.capture_and_edit,
             "fullscreen": self.toggle_fullscreen,
         }
         for bid in self.settings["sel_btn_order"]:

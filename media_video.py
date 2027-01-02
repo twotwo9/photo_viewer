@@ -112,3 +112,22 @@ def _video_info(path):
     finally:
         cap.release()
     return rows
+
+
+def grab_video_frame(path, ms):
+    """동영상의 ms(밀리초) 위치 프레임을 이미지로 (OpenCV 가 있을 때)"""
+    if not HAS_CV2:
+        return None
+    cap = cv2.VideoCapture(path)
+    try:
+        if not cap.isOpened():
+            return None
+        cap.set(cv2.CAP_PROP_POS_MSEC, float(max(0, ms)))
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            return None
+        return Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+    except Exception:
+        return None
+    finally:
+        cap.release()

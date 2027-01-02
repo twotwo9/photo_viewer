@@ -25,6 +25,7 @@ from viewer_thumbs import ThumbsMixin
 from viewer_folders import FolderMixin
 from viewer_search import SearchMixin
 from viewer_pins import PinMixin
+from viewer_capture import CaptureMixin
 from ime_fix import install as install_ime_fix
 from dialogs import set_owner
 from app_icon import set_app_id, apply_app_icon
@@ -34,13 +35,14 @@ import crash_log
 EXT_ALL = EXT + (RAW_EXT if HAS_RAWPY else ()) + (VIDEO_EXT if HAS_VLC else ())
 
 
-class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin, PreviewMixin, ThumbsMixin, FolderMixin, SearchMixin, PinMixin):
+class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin, PreviewMixin, ThumbsMixin, FolderMixin, SearchMixin, PinMixin, CaptureMixin):
     def __init__(self, root):
         self.root = root
         root.title("knode viewer")
         set_app_id()
         apply_app_icon(root)
         install_ime_fix(root)
+        self.init_capture()
 
         self.settings = load_settings()
         self.restore_geometry()
@@ -228,6 +230,7 @@ class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin
         root.bind("<Control-s>", lambda e: self.begin_rotsave())
         root.bind("<Map>", lambda e: e.widget is root and root.after(80, self.apply_title_colors))
         root.bind("<F11>", lambda e: self.toggle_fullscreen())
+        root.bind("<F9>", lambda e: self.capture_and_edit())
         root.bind("<Return>", lambda e: self.toggle_fullscreen())
         root.bind("<KP_Enter>", lambda e: self.toggle_fullscreen())
         root.bind("<Key-f>", lambda e: self.toggle_fullscreen())
@@ -452,6 +455,8 @@ class Viewer(ThemeMixin, FullscreenMixin, VideoMixin, FileOpMixin, SettingsMixin
         save_settings(self.settings)
 
     def on_close(self):
+        if not self.capture_confirm_exit():
+            return
         if self.fullscreen:
             self.exit_fullscreen()
         self.collect_ui_state()

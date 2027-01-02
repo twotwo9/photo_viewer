@@ -30,6 +30,7 @@ SEL_BUTTON_LABELS = {
     "rot_left": "\u27f2 왼쪽 회전",
     "rot_right": "\u27f3 오른쪽 회전",
     "rotsave": "회전 저장",
+    "capture": "캡처·편집",
     "fullscreen": "전체화면",
 }
 SEL_BUTTON_TEXT = dict(SEL_BUTTON_LABELS, rot_left="\u27f2", rot_right="\u27f3")
