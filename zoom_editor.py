@@ -4,7 +4,7 @@ import queue
 import time
 from collections import deque
 from tkinter import ttk, filedialog
-from preview_pipeline import PreviewWorker
+from preview_pipeline import PreviewWorker, render_preview
 from PIL import Image, ImageTk
 from adjust_editor import AdjustEditor
 from photo_adjust import adjust_photo
@@ -16,6 +16,8 @@ class ZoomEditor(AdjustEditor):
         self.preview_poll_job = None
         self.preview_settle_job = None
         self.preview_request_key = None
+        self.fast_pan_cache = None
+        self.fast_pan_pending = None
         self.last_adjust_input = 0.
         self.performance_rows = deque(maxlen=500)
         self.view_zoom = 1.
@@ -39,8 +41,8 @@ class ZoomEditor(AdjustEditor):
         self.cv.bind('<ButtonPress-3>', self.pan_press)
         self.cv.bind('<B3-Motion>', self.pan_move)
         self.cv.bind('<ButtonRelease-3>', self.pan_release)
-        for seq, ratio in [('<bracketleft>', 1/1.2), ('<minus>', 1/1.2), ('<KP_Subtract>', 1/1.2),
-                           ('<bracketright>', 1.2), ('<equal>', 1.2), ('<plus>', 1.2), ('<KP_Add>', 1.2)]:
+        for seq, ratio in [('<minus>', 1/1.2), ('<KP_Subtract>', 1/1.2),
+                           ('<equal>', 1.2), ('<plus>', 1.2), ('<KP_Add>', 1.2)]:
             self.win.bind_class(self.key_tag, seq, self.key_zoom(ratio))
         self.win.bind_class(self.key_tag, '<Key-0>', self.key_fit)
         self.info.configure(wraplength=0, width=0)
@@ -154,7 +156,9 @@ class ZoomEditor(AdjustEditor):
         if self.pan_start:
             x, y, (px, py) = self.pan_start
             self.pending_pan = (px+event.x-x, py+event.y-y)
-            if self.pan_job is None:
+            if not self.pending():
+                self.flush_pan()
+            elif self.pan_job is None:
                 self.pan_job = self.win.after(16, self.flush_pan)
         return 'break'
 
@@ -192,6 +196,11 @@ class ZoomEditor(AdjustEditor):
         x, y = (cw-dw)/2+px, (ch-dh)/2+py
         self.off = (x, y)
         values = self.values()
+        if not any(abs(value) > .0001 for value in values.values()):
+            self.redraw_fast_pan(cw, ch, scale, x, y, values)
+            return
+        self.fast_pan_cache = None
+        self.fast_pan_pending = None
         coarse = self.pending() and time.perf_counter()-self.last_adjust_input < .18
         key = (id(self.im), tuple(sorted(values.items())), cw, ch, scale, x, y, coarse)
         if key == self.preview_request_key:
@@ -205,6 +214,112 @@ class ZoomEditor(AdjustEditor):
             {'input_at': self.last_adjust_input if reason in ('adjustment', 'settled_adjustment') and self.last_adjust_input > 0 else None,
              'trigger': reason, 'view_zoom': self.view_zoom}))
         self.update_buttons()
+
+    def fast_pan_matches(self, cache, cw, ch, scale):
+        return (cache is not None and cache['image'] is self.im and cache['view'] == (cw, ch)
+                and abs(cache['scale']-scale) < 1.e-10)
+
+    def fast_pan_coverage(self, cache, cw, ch, x, y, guard=0.):
+        tile_x = cache['origin'][0] + x-cache['offset'][0]
+        tile_y = cache['origin'][1] + y-cache['offset'][1]
+        dw, dh = self.im.width*self.scale, self.im.height*self.scale
+        left, top = max(-guard, x), max(-guard, y)
+        right, bottom = min(cw+guard, x+dw), min(ch+guard, y+dh)
+        return (tile_x <= left+.5 and tile_y <= top+.5
+                and tile_x+cache['size'][0] >= right-.5
+                and tile_y+cache['size'][1] >= bottom-.5)
+
+    def place_fast_pan(self, cache, x, y):
+        px = cache['origin'][0] + x-cache['offset'][0]
+        py = cache['origin'][1] + y-cache['offset'][1]
+        self.cv.coords(self._view_item, px, py)
+        self.cv.delete('sel')
+        if self.sel: self.draw_sel()
+        self.info.config(text=f'{self.im.width} x {self.im.height} px | 확대율 {self.scale*100:.1f}%')
+
+    def pan_cache_request(self, cw, ch, scale, x, y, values, kind='pan_cache'):
+        mx, my = min(512, max(32, round(cw*.4))), min(384, max(32, round(ch*.4)))
+        metadata = {'render_kind': kind, 'trigger': 'pan_cache_refill', 'view_zoom': self.view_zoom}
+        request = (self.im, values, (cw+2*mx,ch+2*my), (scale,x+mx,y+my), False, metadata)
+        context = dict(image=self.im, view=(cw,ch), scale=scale, offset=(x,y), origin=(-mx,-my))
+        return request, context
+
+    def redraw_fast_pan_sync(self, cw, ch, scale, x, y, values):
+        self.preview_worker.invalidate()
+        self.fast_pan_pending = None
+        self.preview_request_key = None
+        request, context = self.pan_cache_request(cw,ch,scale,x,y,values,'pan_cache_sync')
+        submitted = time.perf_counter()
+        try:
+            display, metrics = render_preview(request)
+            started = time.perf_counter()
+            photo = ImageTk.PhotoImage(display)
+            if getattr(self,'_view_item',None) is None:
+                self._view_item=self.cv.create_image(0,0,anchor='nw',image=photo)
+            else:
+                self.cv.itemconfigure(self._view_item,image=photo)
+            self.photo=photo
+            self.fast_pan_cache=dict(context,size=display.size)
+            self.place_fast_pan(self.fast_pan_cache,x,y)
+            self.update_buttons()
+            finished=time.perf_counter()
+            metrics['tk_update_ms']=(finished-started)*1000
+            metrics['request_to_tk_ms']=(finished-submitted)*1000
+            self.performance_rows.append(metrics)
+            self.preview_worker.record_sync_frame(request,metrics,submitted)
+        except Exception as error:
+            self.status_note('이동 이미지 준비 오류: '+str(error))
+
+    def redraw_fast_pan(self, cw, ch, scale, x, y, values):
+        cache=self.fast_pan_cache
+        if not (self.fast_pan_matches(cache,cw,ch,scale)
+                and self.fast_pan_coverage(cache,cw,ch,x,y)):
+            self.redraw_fast_pan_sync(cw,ch,scale,x,y,values)
+            return
+        self.place_fast_pan(cache,x,y)
+        if self.fast_pan_coverage(cache,cw,ch,x,y,min(cw,ch)*.18):return
+        pending=self.fast_pan_pending
+        if (self.fast_pan_matches(pending,cw,ch,scale)
+                and pending['token']==self.preview_worker.generation):return
+        request,context=self.pan_cache_request(cw,ch,scale,x,y,values)
+        submitted=time.perf_counter()
+        token=self.preview_worker.submit(request)
+        self.fast_pan_pending=dict(context,token=token,submitted=submitted)
+        self.preview_request_key=None
+
+    def accept_fast_pan(self, token, display, metrics, submitted):
+        pending = self.fast_pan_pending
+        if pending is None or pending['token'] != token:
+            return False
+        self.fast_pan_pending = None
+        cw, ch = max(50,self.cv.winfo_width()), max(50,self.cv.winfo_height())
+        if self.pending() or not self.fast_pan_matches(pending,cw,ch,self.scale):
+            self.preview_worker.mark_not_displayed(token,'discarded_view_changed')
+            return True
+        candidate=dict(pending,size=display.size)
+        if not self.fast_pan_coverage(candidate,cw,ch,*self.off):
+            self.preview_worker.mark_not_displayed(token,'discarded_uncovered_cache')
+            self.redraw()
+            return True
+        started = time.perf_counter()
+        photo = ImageTk.PhotoImage(display)
+        if getattr(self,'_view_item',None) is None:
+            self._view_item = self.cv.create_image(0,0,anchor='nw',image=photo)
+        else:
+            self.cv.itemconfigure(self._view_item,image=photo)
+        self.photo = photo
+        cache = dict(pending, size=display.size)
+        self.fast_pan_cache = cache
+        self.place_fast_pan(cache,*self.off)
+        self.update_buttons()
+        finished = time.perf_counter()
+        metrics['tk_update_ms']=(finished-started)*1000
+        metrics['request_to_tk_ms']=(finished-submitted)*1000
+        self.performance_rows.append(metrics)
+        self.preview_worker.mark_displayed(token,metrics['tk_update_ms'],metrics['request_to_tk_ms'],finished)
+        if not self.fast_pan_coverage(cache,cw,ch,*self.off,min(cw,ch)*.18):
+            self.redraw()
+        return True
 
     def build_adjustments(self, body):
         super().build_adjustments(body)
@@ -228,6 +343,8 @@ class ZoomEditor(AdjustEditor):
             self.redraw()
 
     def clear_adjust(self):
+        self.fast_pan_cache = None
+        self.fast_pan_pending = None
         self.preview_worker.invalidate()
         self.preview_request_key = None
         return super().clear_adjust()
@@ -240,14 +357,21 @@ class ZoomEditor(AdjustEditor):
                 token, display, metrics, submitted, error = self.preview_worker.results.get_nowait()
                 if token != self.preview_worker.generation:
                     self.preview_worker.mark_not_displayed(token, 'discarded_stale')
+                    if self.fast_pan_pending is not None and self.fast_pan_pending['token']==token:
+                        self.fast_pan_pending=None
                     continue
                 if getattr(self, 'suspended', False):
                     self.preview_worker.mark_not_displayed(token, 'hidden_editor')
                     self.preview_request_key = None
+                    if self.fast_pan_pending is not None and self.fast_pan_pending['token']==token:
+                        self.fast_pan_pending=None
                     continue
                 if error:
+                    self.fast_pan_pending = None
                     self.preview_request_key = None
                     self.status_note('보정 미리보기 오류: ' + error)
+                    continue
+                if self.accept_fast_pan(token,display,metrics,submitted):
                     continue
                 started = time.perf_counter()
                 photo = ImageTk.PhotoImage(display)
@@ -256,6 +380,7 @@ class ZoomEditor(AdjustEditor):
                 else:
                     self.cv.itemconfigure(self._view_item, image=photo)
                 self.photo = photo
+                self.cv.coords(self._view_item,0,0)
                 self.cv.delete('sel')
                 if self.sel: self.draw_sel()
                 self.update_buttons()
@@ -298,6 +423,8 @@ class ZoomEditor(AdjustEditor):
         self.redraw()
 
     def destroy(self):
+        self.fast_pan_cache = None
+        self.fast_pan_pending = None
         self.preview_worker.close()
         for name in ('preview_poll_job', 'preview_settle_job'):
             job = getattr(self, name, None)

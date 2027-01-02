@@ -6,7 +6,7 @@ from tkinter import ttk
 import numpy as np
 from PIL import Image
 from dialogs import messagebox
-from crop_editor import CropEditor
+from retouch_editor import RetouchEditor
 from media_raw import rawpy, _thumb_to_image
 
 MODES = ("RAW 기반 보정", "내장 표시 이미지 편집")
@@ -71,7 +71,7 @@ def load_mode_image(path, mode=MODES[0], exposure=0., temperature=0., curve=None
     return image
 
 
-class RawModeEditor(CropEditor):
+class RawModeEditor(RetouchEditor):
     def __init__(self, owner, image, default_path, caption):
         self.raw_context = image.info.get("knode_raw_context")
         self.raw_loading = False

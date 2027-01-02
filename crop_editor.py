@@ -36,31 +36,39 @@ class CropEditor(ZoomEditor):
         self.custom_h = tk.StringVar(master=self.win, value='2')
         self.pixel_w = tk.StringVar(master=self.win, value='')
         self.pixel_h = tk.StringVar(master=self.win, value='')
-        ttk.Label(group, text='자르기 비율').pack(anchor='w')
+        ttk.Label(group, text='자르기 비율').pack(anchor='w', pady=(2, 3))
         combo = ttk.Combobox(group, state='readonly', textvariable=self.crop_ratio_var,
                              values=['자유 비율', '원본 비율', '3:2', '16:9', '1:1', '4:3', '사용자 비율'])
-        combo.pack(fill='x')
+        combo.pack(fill='x', pady=(0, 8))
         combo.bind('<<ComboboxSelected>>', self.preset_changed)
-        row = ttk.Frame(group); row.pack(fill='x', pady=3)
-        ttk.Label(row, text='사용자 비율').pack(side='left')
-        ttk.Entry(row, textvariable=self.custom_w, width=4).pack(side='left')
-        ttk.Label(row, text=':').pack(side='left')
-        ttk.Entry(row, textvariable=self.custom_h, width=4).pack(side='left')
+        ttk.Label(group, text='사용자 비율').pack(anchor='w', pady=(2, 3))
+        row = ttk.Frame(group)
+        row.pack(fill='x', pady=(0, 4))
+        row.grid_columnconfigure(0, weight=1, uniform='crop_custom_ratio')
+        row.grid_columnconfigure(2, weight=1, uniform='crop_custom_ratio')
+        ttk.Entry(row, textvariable=self.custom_w, width=6, justify='right').grid(row=0, column=0, sticky='ew')
+        ttk.Label(row, text=':').grid(row=0, column=1, padx=8)
+        ttk.Entry(row, textvariable=self.custom_h, width=6, justify='right').grid(row=0, column=2, sticky='ew')
         ttk.Button(group, text='사용자 비율 적용', width=0, style='PaletteCompact.TButton',
-                   command=self.custom_ratio).pack(anchor='w')
+                   command=self.custom_ratio).pack(fill='x', pady=2)
         ttk.Button(group, text='가로·세로 비율 전환', width=0, style='PaletteCompact.TButton',
-                   command=self.swap_ratio).pack(anchor='w', pady=2)
-        ttk.Label(group, text='선택 크기 (원본 픽셀, 리사이즈 아님)').pack(anchor='w')
-        row = ttk.Frame(group); row.pack(fill='x', pady=3)
-        ttk.Entry(row, textvariable=self.pixel_w, width=6).pack(side='left')
-        ttk.Label(row, text=' × ').pack(side='left')
-        ttk.Entry(row, textvariable=self.pixel_h, width=6).pack(side='left')
+                   command=self.swap_ratio).pack(fill='x', pady=(2, 8))
+        ttk.Separator(group).pack(fill='x', pady=(0, 6))
+        ttk.Label(group, text='선택 크기 (원본 픽셀, 리사이즈 아님)').pack(anchor='w', pady=(2, 3))
+        row = ttk.Frame(group)
+        row.pack(fill='x', pady=(0, 4))
+        row.grid_columnconfigure(0, weight=1, uniform='crop_pixels')
+        row.grid_columnconfigure(2, weight=1, uniform='crop_pixels')
+        ttk.Entry(row, textvariable=self.pixel_w, width=6, justify='right').grid(row=0, column=0, sticky='ew')
+        ttk.Label(row, text=' × ').grid(row=0, column=1, padx=5)
+        ttk.Entry(row, textvariable=self.pixel_h, width=6, justify='right').grid(row=0, column=2, sticky='ew')
         ttk.Button(group, text='입력 크기로 선택', width=0, style='PaletteCompact.TButton',
-                   command=self.pixel_selection).pack(anchor='w')
+                   command=self.pixel_selection).pack(fill='x', pady=2)
         ttk.Button(group, text='자르기 취소', width=0, style='PaletteCompact.TButton',
-                   command=self.cancel_crop).pack(anchor='w', pady=2)
+                   command=self.cancel_crop).pack(fill='x', pady=2)
         ttk.Label(group, text='테두리·모서리: 크기 조절\n안쪽 드래그: 영역 이동\nEnter: 자르기 / Esc: 선택 취소',
                   wraplength=220).pack(anchor='w', pady=3)
+        return group
 
     def crop_ratio(self):
         name = self.crop_ratio_var.get()
@@ -76,9 +84,6 @@ class CropEditor(ZoomEditor):
         return float(a)/float(b)
 
     def preset_changed(self, _event=None):
-        if self.pending():
-            self.status_note('보정 적용 후 자르기 비율을 선택하세요.')
-            return
         self.tool.set('crop')
         self.crop_drag = None
         w,h = self.im.size
@@ -107,8 +112,6 @@ class CropEditor(ZoomEditor):
         self.crop_ratio_var.set('사용자 비율'); self.preset_changed()
 
     def pixel_selection(self):
-        if self.pending():
-            self.status_note('보정 적용 후 자르기를 사용하세요.'); return
         try:
             w,h = int(self.pixel_w.get()), int(self.pixel_h.get())
             if w < 2 or h < 2 or w > self.im.width or h > self.im.height: raise ValueError()
@@ -152,7 +155,7 @@ class CropEditor(ZoomEditor):
                 'se':(r,b),'s':(cx,b),'sw':(l,b),'w':(l,cy)}
 
     def on_press(self,event):
-        if self.tool.get() != 'crop' or self.pending(): return super().on_press(event)
+        if self.tool.get() != 'crop': return super().on_press(event)
         self.cv.focus_set(); self.start=None
         point=self.to_img(event)
         if self.sel:

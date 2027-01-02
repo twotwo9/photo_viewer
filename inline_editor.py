@@ -5,6 +5,7 @@ from PIL import Image, ImageTk
 import image_edit as ie
 from photo_editor import EditorWindow, TOOLS, COLORS
 from settings_store import save_settings
+from theme import THEMES
 from dialogs import messagebox
 
 
@@ -55,6 +56,16 @@ class InlineEditor(EditorWindow):
         compact_style = ttk.Style(owner.root)
         compact_style.configure('PaletteCompact.TButton', padding=(3, 0), width=0)
         compact_style.configure('PaletteStep.TButton', padding=(1, 0), width=2)
+        editor_theme = THEMES[owner.settings['theme']]
+        compact_style.configure('EditorTool.TButton', padding=(3, 7), width=0, anchor='center',
+                                background=editor_theme['button'], foreground=editor_theme['fg'])
+        compact_style.configure('EditorToolSelected.TButton', padding=(3, 7), width=0, anchor='center',
+                                background=editor_theme['select_bg'], foreground=editor_theme['select_fg'],
+                                relief='sunken')
+        compact_style.map('EditorToolSelected.TButton',
+                          background=[('disabled', editor_theme['button']), ('active', editor_theme['select_bg'])],
+                          foreground=[('disabled', editor_theme['fg']), ('active', editor_theme['select_fg'])])
+        compact_style.configure('EditorToolHeading.TLabel', foreground=editor_theme['accent'], font='TkHeadingFont')
         self.palette_sections = []
         self.wheel_tag = 'PaletteWheel' + str(id(self))
         self.wheel_remainder = 0.
@@ -77,12 +88,37 @@ class InlineEditor(EditorWindow):
         palette_body = body
         self.build_adjustments(self.section(palette_body, '사진 보정'))
         tools_body = self.section(palette_body, '편집 도구')
-        body = tools_body
-        for key, label in [('', '사용안함')] + TOOLS:
-            ttk.Radiobutton(body, text=label, variable=self.tool, value=key,
-                            command=self.on_tool).pack(fill='x', pady=1)
-        self.build_crop_controls(tools_body)
-        body = self.section(tools_body, '글자 입력')
+        tool_grid = ttk.Frame(tools_body)
+        tool_grid.pack(fill='x', pady=(2, 6))
+        for column in range(3):
+            tool_grid.grid_columnconfigure(column, weight=1, uniform='editor_tools')
+        self.tool_buttons = {}
+        tool_items = [('', '사용안함'), ('patch', '패치'), ('heal', '복구 브러시')] + TOOLS[:1] + TOOLS[1:]
+        self.tool_labels = dict(tool_items)
+        for index, (key, label) in enumerate(tool_items):
+            button = ttk.Button(tool_grid, text=label, width=0, style='EditorTool.TButton',
+                                command=lambda k=key: self.select_tool_button(k))
+            button.grid(row=index//3, column=index%3, sticky='nsew', padx=2, pady=2)
+            self.tool_buttons[key] = button
+        detail_slot = ttk.Frame(tools_body)
+        detail_slot.pack(fill='x', pady=(2, 6))
+        ttk.Separator(detail_slot).pack(fill='x', pady=(2, 8))
+        self.tool_detail_heading = ttk.Label(detail_slot, style='EditorToolHeading.TLabel')
+        self.tool_detail_heading.pack(fill='x', padx=2, pady=(0, 5))
+        self.tool_options_host = ttk.Frame(detail_slot, padding=(6, 4), relief='solid', borderwidth=1)
+        self.tool_options_host.pack(fill='x')
+        self.tool_option_frames = {}
+        self.color_boxes = []
+        crop_card = ttk.Frame(self.tool_options_host)
+        crop_body = self.build_crop_controls(crop_card)
+        if crop_body is None: crop_body = crop_card
+        self.btn_crop = ttk.Button(crop_body, text='자르기 적용 (Enter)', width=0,
+                                   style='PaletteCompact.TButton', command=self.apply_crop)
+        self.btn_crop.pack(fill='x', pady=(6, 2))
+        self.tool_option_frames['crop'] = crop_card
+        self.tool_option_frames.update(self.build_retouch_controls(self.tool_options_host) or {})
+        text_card = ttk.Frame(self.tool_options_host)
+        body = self.section(text_card, '글자 입력')
         self.text_input = tk.Text(body, height=3, width=12, wrap='word',
                                   background=compact_style.lookup('TButton', 'background'),
                                   foreground=compact_style.lookup('TButton', 'foreground'),
@@ -91,21 +127,22 @@ class InlineEditor(EditorWindow):
                                   selectforeground=compact_style.lookup('TButton', 'foreground', ('active',)))
         ttk.Label(body, text='넣을 글자 (입력 후 이미지 클릭)').pack(anchor='w', pady=(6, 2))
         self.text_input.pack(fill='x')
-        body = self.section(tools_body, '색상 · 도구 크기')
-        row = ttk.Frame(body)
-        row.pack(fill='x', pady=6)
-        for i, c in enumerate(COLORS):
-            tk.Button(row, bg=c, width=2, command=lambda cc=c: self.set_color(cc)).grid(row=i//4, column=i%4, padx=2, pady=2)
-        self.color_box = tk.Label(body, text='현재 색', bg=self.color, fg='white')
-        self.color_box.pack(fill='x')
-        ttk.Button(body, text='색 선택', command=self.pick_color).pack(fill='x')
-        for text, var, low, high in [('굵기', self.width_var, 1, 200), ('글자 크기', self.text_var, 8, 600), ('모자이크 크기', self.block_var, 3, 300)]:
-            r = ttk.Frame(body); r.pack(fill='x', pady=3)
-            ttk.Label(r, text=text).pack(side='left')
-            ttk.Spinbox(r, textvariable=var, from_=low, to=high, width=6).pack(side='right')
+        self.build_tool_size_row(body, '글자 크기', self.text_var, 8, 600)
+        self.build_tool_colors(body)
+        self.tool_option_frames['text'] = text_card
+        draw_card = ttk.Frame(self.tool_options_host)
+        body = self.section(draw_card, '색상 · 도구 크기')
+        self.build_tool_colors(body)
+        self.build_tool_size_row(body, '굵기', self.width_var, 1, 200)
+        for key in ('pen', 'rect', 'oval', 'arrow'):
+            self.tool_option_frames[key] = draw_card
+        mosaic_card = ttk.Frame(self.tool_options_host)
+        body = self.section(mosaic_card, '모자이크 설정')
+        self.build_tool_size_row(body, '모자이크 크기', self.block_var, 3, 300)
+        self.tool_option_frames['mosaic'] = mosaic_card
+        self.tool_options_trace = self.tool.trace_add('write', lambda *_: self.sync_tool_options())
+        self.sync_tool_options()
         body = self.section(tools_body, '편집 기록 · 이미지 조절')
-        self.btn_crop = ttk.Button(body, text='자르기 적용 (Enter)', width=0, style='PaletteCompact.TButton', command=self.apply_crop)
-        self.btn_crop.pack(anchor='w', pady=(3, 1))
         self.btn_undo = ttk.Button(body, text='실행 취소 (Ctrl+Z)', width=0, style='PaletteCompact.TButton', command=self.do_undo)
         self.btn_undo.pack(anchor='w', pady=1)
         self.btn_redo = ttk.Button(body, text='다시 실행 (Ctrl+Y)', width=0, style='PaletteCompact.TButton', command=self.do_redo)
@@ -262,11 +299,76 @@ class InlineEditor(EditorWindow):
         self.crop_ratio_var.set('원본 비율')
         self.redraw()
 
+    def select_tool_button(self, key):
+        if getattr(self, 'retouch_busy', False) or getattr(self, 'raw_loading', False) or getattr(self.o, 'raw_edit_busy', False):
+            return
+        if self.tool.get() == key:
+            self.sync_tool_options()
+            return
+        self.tool.set(key)
+        self.on_tool()
+
+    def sync_tool_options(self):
+        selected_key = self.tool.get()
+        for key, button in getattr(self, 'tool_buttons', {}).items():
+            button.config(style='EditorToolSelected.TButton' if key == selected_key else 'EditorTool.TButton')
+        frames = getattr(self, 'tool_option_frames', {})
+        for frame in dict.fromkeys(frames.values()):
+            frame.pack_forget()
+        selected = frames.get(selected_key)
+        if selected is not None:
+            self.tool_options_host.pack(fill='x')
+            selected.pack(fill='x')
+            title = self.tool_labels.get(selected_key, selected_key)
+            self.tool_detail_heading.config(text=title + ' · 세부 옵션')
+        else:
+            self.tool_options_host.pack_forget()
+            self.tool_detail_heading.config(text='사용안함')
+
+    def build_tool_size_row(self, body, text, variable, low, high):
+        row = ttk.Frame(body, padding=(0, 4))
+        row.pack(fill='x', pady=2)
+        row.grid_columnconfigure(0, weight=1)
+        ttk.Label(row, text=text).grid(row=0, column=0, sticky='w', padx=(0, 6))
+        ttk.Spinbox(row, textvariable=variable, from_=low, to=high, width=7, justify='right').grid(
+            row=0, column=1, sticky='e')
+
+    def build_tool_colors(self, body):
+        ttk.Label(body, text='색상').pack(anchor='w', pady=(8, 2))
+        row = ttk.Frame(body)
+        row.pack(fill='x', pady=(2, 6))
+        for column in range(4):
+            row.grid_columnconfigure(column, weight=1, uniform='editor_colors')
+        for i, color in enumerate(COLORS):
+            tk.Button(row, bg=color, activebackground=color, width=2, height=1,
+                      command=lambda c=color: self.set_color(c)).grid(
+                row=i//4, column=i%4, sticky='ew', padx=3, pady=3)
+        color_box = tk.Label(body, text='현재 색', bg=self.color, fg='white', pady=4)
+        color_box.pack(fill='x', pady=(0, 4))
+        self.color_boxes.append(color_box)
+        self.color_box = color_box
+        ttk.Button(body, text='색 선택', command=self.pick_color).pack(fill='x', pady=(0, 4))
+
+    def set_color(self, color):
+        self.color = color
+        for box in getattr(self, 'color_boxes', []):
+            box.config(bg=color)
+
     def section(self, parent, title):
+        options_host = getattr(self, 'tool_options_host', None)
+        ancestor = parent
+        while options_host is not None and ancestor is not None:
+            if ancestor is options_host:
+                content = ttk.Frame(parent, padding=(2, 4))
+                content.pack(fill='x')
+                return content
+            ancestor = getattr(ancestor, 'master', None)
         box = ttk.Frame(parent)
         box.pack(fill='x', pady=3)
         states = self.o.settings.get('editor_sections_open', {})
-        initial = states.get(title, True) if isinstance(states, dict) else True
+        aliases = {'복구 브러시 설정': '복구 · 패치 설정', '패치 설정': '복구 · 패치 설정',
+                   '모자이크 설정': '색상 · 도구 크기'}
+        initial = states.get(title, states.get(aliases.get(title), True)) if isinstance(states, dict) else True
         opened = tk.BooleanVar(master=self.win, value=initial)
         header = ttk.Button(box, text=('▼ ' if opened.get() else '▶ ') + title, takefocus=False)
         header.pack(fill='x')
@@ -304,6 +406,9 @@ class InlineEditor(EditorWindow):
 
     def fit_view(self):
         self.redraw()
+
+    def build_retouch_controls(self, body):
+        pass
 
     def build_crop_controls(self, body):
         pass
@@ -350,6 +455,9 @@ class InlineEditor(EditorWindow):
     def destroy(self):
         if self.closed: return
         self.closed = True
+        if getattr(self, 'tool_options_trace', None):
+            self.tool.trace_remove('write', self.tool_options_trace)
+            self.tool_options_trace = None
         if self.return_bar is not None:
             self.return_bar.destroy()
             self.return_bar = None

@@ -98,6 +98,7 @@ class PreviewWorker:
         self.pending = None
         self.closed = False
         self.generation = 0
+        self.sync_sequence = 0
         self.results = queue.Queue(maxsize=1)
         self.records = deque(maxlen=500)
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -125,7 +126,7 @@ class PreviewWorker:
             now = time.perf_counter()
             row = dict(request_id=token, requested_at=datetime.now().isoformat(timespec='milliseconds'),
                 started_at='', status='queued', trigger=metadata.get('trigger', ''),
-                view_zoom=metadata.get('view_zoom', ''), quality='fast' if coarse else 'fine',
+                view_zoom=metadata.get('view_zoom', ''), render_kind=metadata.get('render_kind', 'adjusted_preview'), quality='fast' if coarse else 'fine',
                 source_width=image.width, source_height=image.height,
                 viewport_width=viewport[0], viewport_height=viewport[1],
                 display_scale=geometry[0], offset_x=geometry[1], offset_y=geometry[2],
@@ -139,6 +140,25 @@ class PreviewWorker:
             self.pending = (token, request, now, row)
             self.condition.notify()
             return token
+
+    def record_sync_frame(self, request, metrics, submitted):
+        image,values,viewport,geometry,coarse=request[:5]
+        metadata=request[5] if len(request)>5 else {}
+        now=datetime.now().isoformat(timespec='milliseconds')
+        with self.condition:
+            self.sync_sequence+=1
+            row=dict(request_id=-self.sync_sequence,requested_at=now,started_at=now,status='displayed',
+                trigger=metadata.get('trigger',''),view_zoom=metadata.get('view_zoom',''),
+                render_kind=metadata.get('render_kind','pan_cache_sync'),quality='fine',
+                source_width=image.width,source_height=image.height,viewport_width=viewport[0],viewport_height=viewport[1],
+                display_scale=geometry[0],offset_x=geometry[1],offset_y=geometry[2],
+                values_json=json.dumps(values,ensure_ascii=False,sort_keys=True),queue_wait_ms=0.,
+                preparation_ms='',adjustment_ms='',transform_ms='',worker_ms='',request_to_ready_ms='',
+                request_to_end_ms=(time.perf_counter()-submitted)*1000,tk_update_ms='',request_to_tk_ms='',
+                input_to_tk_ms='',processed_width='',processed_height='',reduction='',source_cache_hit=False,
+                error='',input_at=None)
+            row.update(metrics)
+            self.records.append(row)
 
     def mark_displayed(self, token, update_ms, total_ms, finished):
         with self.condition:
